@@ -1,4 +1,4 @@
-﻿// Copyright (c) 2024-2026 RWS Holdings plc and its subsidiaries.
+// Copyright (c) 2024-2026 RWS Holdings plc and its subsidiaries.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -41,6 +41,7 @@ namespace Tridion.TCMRemote.Cmdlets.Item
         /// <para type="description">TCM URI of the item to copy.</para>
         /// </summary>
         [Parameter(Mandatory = true, Position = 0, ValueFromPipeline = true, ValueFromPipelineByPropertyName = true)]
+        [Alias("Id")]
         [ValidateNotNullOrEmpty]
         public string ItemId { get; set; } = string.Empty;
 
@@ -62,7 +63,7 @@ namespace Tridion.TCMRemote.Cmdlets.Item
         protected override void BeginProcessing()
         {
             _resolvedSession = TcmSession
-                ?? SessionState.PSVariable.Get(TCMRemoteSessionStateTcmSession)?.Value as TcmSession;
+                ?? GetSessionVariable()?.Value as TcmSession;
 
             if (_resolvedSession == null)
                 ThrowTerminatingError(new ErrorRecord(

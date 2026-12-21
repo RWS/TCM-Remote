@@ -1,4 +1,4 @@
-﻿// Copyright (c) 2024-2026 RWS Holdings plc and its subsidiaries.
+// Copyright (c) 2024-2026 RWS Holdings plc and its subsidiaries.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -27,7 +27,15 @@ namespace Tridion.TCMRemote.Cmdlets.Item
     /// <code>$folder = [Tridion.TCMRemote.OpenApiTCM30.Folder]@{ Title = "NewFolder"; LocationInfo = @{ OrganizationalItem = @{ Id = "tcm:1-1-2"; Title = "Root Folder" } } }; New-TcmItem -Item $folder</code>
     /// <para>Creates a new folder under the root folder of publication 1.</para>
     /// </example>
-    [Cmdlet(VerbsCommon.New, "TcmItem", SupportsShouldProcess = true)]
+    /// <example>
+    /// <code>New-TcmItem -ItemType Folder -Title "Campaigns" -ContainerId "tcm:5-2-2"</code>
+    /// <para>Creates a folder named Campaigns in folder tcm:5-2-2, starting from the server's default model.</para>
+    /// </example>
+    /// <example>
+    /// <code>New-TcmItem -ItemType StructureGroup -Title "News" -ContainerId "tcm:5-1-4"</code>
+    /// <para>Creates a structure group named News.</para>
+    /// </example>
+    [Cmdlet(VerbsCommon.New, "TcmItem", SupportsShouldProcess = true, DefaultParameterSetName = "ByObject")]
     [OutputType(typeof(IdentifiableObject))]
     public sealed class NewTcmItem : TridionCmdlet
     {
@@ -40,9 +48,31 @@ namespace Tridion.TCMRemote.Cmdlets.Item
         /// <summary>
         /// <para type="description">The item object to create. Must be a typed IdentifiableObject subclass (e.g. Folder, Component, Schema).</para>
         /// </summary>
-        [Parameter(Mandatory = true, Position = 0, ValueFromPipeline = true)]
+        [Parameter(Mandatory = true, Position = 0, ValueFromPipeline = true, ParameterSetName = "ByObject")]
         [ValidateNotNull]
         public IdentifiableObject Item { get; set; } = null!;
+
+        /// <summary>
+        /// <para type="description">Type of item to create from the server's default model, e.g. Folder, StructureGroup, Category, Keyword, Component or Page. Use Get-TcmDefaultModel for full control.</para>
+        /// </summary>
+        [Parameter(Mandatory = true, ParameterSetName = "ByType")]
+        public ModelType ItemType { get; set; }
+
+        /// <summary>
+        /// <para type="description">Title of the new item.</para>
+        /// </summary>
+        [Parameter(Mandatory = true, ParameterSetName = "ByType")]
+        [Alias("Name")]
+        [ValidateNotNullOrEmpty]
+        public string Title { get; set; } = string.Empty;
+
+        /// <summary>
+        /// <para type="description">TCM URI of the container to create the item in: folder, structure group, category or publication.</para>
+        /// </summary>
+        [Parameter(Mandatory = true, ParameterSetName = "ByType")]
+        [Alias("Parent")]
+        [ValidateNotNullOrEmpty]
+        public string ContainerId { get; set; } = string.Empty;
 
         /// <summary>
         /// <para type="description">When specified, the item is checked in automatically after creation.</para>
@@ -55,7 +85,7 @@ namespace Tridion.TCMRemote.Cmdlets.Item
         protected override void BeginProcessing()
         {
             _resolvedSession = TcmSession
-                ?? SessionState.PSVariable.Get(TCMRemoteSessionStateTcmSession)?.Value as TcmSession;
+                ?? GetSessionVariable()?.Value as TcmSession;
 
             if (_resolvedSession == null)
                 ThrowTerminatingError(new ErrorRecord(
@@ -67,6 +97,26 @@ namespace Tridion.TCMRemote.Cmdlets.Item
 
         protected override void ProcessRecord()
         {
+            if (ParameterSetName == "ByType")
+            {
+                if (!ShouldProcess($"{ItemType} [{Title}] in {ContainerId}", "Create Item"))
+                    return;
+                try
+                {
+                    var api = _resolvedSession!.Client.GetApiClientAsync().GetAwaiter().GetResult();
+                    var model = api.GetDefaultModelAsync(ItemType, ContainerId).GetAwaiter().GetResult();
+                    model.Title = Title;
+                    WriteObject(_resolvedSession.Client.CreateItemAsync(model, autoCheckIn: !NoAutoCheckIn.IsPresent).GetAwaiter().GetResult());
+                }
+                catch (Exception ex)
+                {
+                    WriteError(new ErrorRecord(
+                        new InvalidOperationException($"Failed to create {ItemType} [{Title}]: {ex.Message}", ex),
+                        "NewTcmItemFailed", ErrorCategory.WriteError, Title));
+                }
+                return;
+            }
+
             var label = Item.Title ?? Item.Id ?? "new item";
             if (!ShouldProcess(label, "Create Item"))
                 return;

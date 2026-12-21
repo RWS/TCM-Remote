@@ -1,4 +1,4 @@
-BeforeAll {
+﻿BeforeAll {
     $cmdletName = "Get-TcmApiClient"
     Write-Host ("`r`nLoading TCMRemote.PesterSetup.ps1 on PSVersion[" + $PSVersionTable.PSVersion + "] over BeforeAll-block for MyCommand[" + $cmdletName + "]...")
     . (Join-Path (Split-Path -Parent $PSCommandPath) "\..\..\TCMRemote.PesterSetup.ps1")
@@ -47,9 +47,9 @@ Describe "Get-TcmApiClient" -Tags "Read" {
             $profile = $api.GetOwnUserProfileAsync().GetAwaiter().GetResult()
             $profile | Should -Not -BeNullOrEmpty
         }
-        It "GetOwnUserProfileAsync returns a profile with a Title" {
+        It "GetOwnUserProfileAsync returns a profile with a User Title" {
             $profile = $api.GetOwnUserProfileAsync().GetAwaiter().GetResult()
-            $profile.Title | Should -Not -BeNullOrEmpty
+            $profile.User.Title | Should -Not -BeNullOrEmpty
         }
         It "GetPublicationsAsync(null) returns publications" {
             $pubs = $api.GetPublicationsAsync($null).GetAwaiter().GetResult()

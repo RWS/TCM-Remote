@@ -1,4 +1,4 @@
-﻿// Copyright (c) 2024-2026 RWS Holdings plc and its subsidiaries.
+// Copyright (c) 2024-2026 RWS Holdings plc and its subsidiaries.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -43,6 +43,7 @@ namespace Tridion.TCMRemote.Cmdlets.Item
         /// <para type="description">TCM URI of the item to delete, e.g. "tcm:1-2-16".</para>
         /// </summary>
         [Parameter(Mandatory = true, Position = 0, ValueFromPipeline = true, ValueFromPipelineByPropertyName = true)]
+        [Alias("Id")]
         [ValidateNotNullOrEmpty]
         public string ItemId { get; set; } = string.Empty;
 
@@ -72,7 +73,7 @@ namespace Tridion.TCMRemote.Cmdlets.Item
         private TcmSession? ResolveSession(TcmSession? explicit_)
         {
             if (explicit_ != null) return explicit_;
-            var variable = SessionState.PSVariable.Get(TCMRemoteSessionStateTcmSession);
+            var variable = GetSessionVariable();
             var session  = variable?.Value as TcmSession;
             if (session == null)
                 WriteError(new ErrorRecord(

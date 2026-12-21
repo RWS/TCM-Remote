@@ -1,4 +1,4 @@
-﻿// Copyright (c) 2024-2026 RWS Holdings plc and its subsidiaries.
+// Copyright (c) 2024-2026 RWS Holdings plc and its subsidiaries.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -28,8 +28,12 @@ namespace Tridion.TCMRemote.Cmdlets.Publication
     /// <para>Returns all publications in the Content Manager.</para>
     /// </example>
     /// <example>
-    /// <code>Get-TcmPublications | Where-Object { $_.Title -like "*Web*" }</code>
+    /// <code>Get-TcmPublications -Title "*Web*"</code>
     /// <para>Returns publications whose title contains "Web".</para>
+    /// </example>
+    /// <example>
+    /// <code>Get-TcmPublications -PublicationType Web</code>
+    /// <para>Returns publications of publication type Web.</para>
     /// </example>
     [Cmdlet(VerbsCommon.Get, "TcmPublications")]
     [OutputType(typeof(Tridion.TCMRemote.OpenApiTCM30.Publication))]
@@ -41,12 +45,25 @@ namespace Tridion.TCMRemote.Cmdlets.Publication
         [Parameter(Mandatory = false, ValueFromPipelineByPropertyName = true)]
         public TcmSession? TcmSession { get; set; }
 
+        /// <summary>
+        /// <para type="description">Only return publications whose title matches this wildcard pattern, e.g. "*Web*".</para>
+        /// </summary>
+        [Parameter(Mandatory = false, Position = 0)]
+        [SupportsWildcards]
+        public string? Title { get; set; }
+
+        /// <summary>
+        /// <para type="description">Only return publications of this publication type, e.g. Web or Content.</para>
+        /// </summary>
+        [Parameter(Mandatory = false)]
+        public string? PublicationType { get; set; }
+
         private TcmSession? _resolvedSession;
 
         protected override void BeginProcessing()
         {
             _resolvedSession = TcmSession
-                ?? SessionState.PSVariable.Get(TCMRemoteSessionStateTcmSession)?.Value as TcmSession;
+                ?? GetSessionVariable()?.Value as TcmSession;
 
             if (_resolvedSession == null)
                 ThrowTerminatingError(new ErrorRecord(
@@ -62,8 +79,13 @@ namespace Tridion.TCMRemote.Cmdlets.Publication
             {
                 WriteVerbose("Retrieving all publications");
                 var publications = _resolvedSession!.Client.GetPublicationsAsync().GetAwaiter().GetResult();
+                var titlePattern = string.IsNullOrEmpty(Title) ? null : new WildcardPattern(Title, WildcardOptions.IgnoreCase);
                 foreach (var pub in publications)
+                {
+                    if (titlePattern != null && !titlePattern.IsMatch(pub.Title ?? string.Empty)) continue;
+                    if (!string.IsNullOrEmpty(PublicationType) && !string.Equals(pub.PublicationType, PublicationType, StringComparison.OrdinalIgnoreCase)) continue;
                     WriteObject(pub);
+                }
             }
             catch (Exception ex)
             {

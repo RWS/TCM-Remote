@@ -25,6 +25,7 @@ function New-TcmAuxCompletionResult {
          New-TcmAuxCompletionResult -CompletionText "'$wordToComplete Completed'" -ListItemText 'Text In Completion List' -ToolTip 'Completion List Tooltip'
        }
     #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Creates an in-memory object only')]
     param(
         [Parameter(Mandatory)]
         [string]$CompletionText,

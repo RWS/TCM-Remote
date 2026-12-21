@@ -125,7 +125,7 @@ namespace Tridion.TCMRemote.Cmdlets.Session
 
         private TcmSession? GetSessionFromState()
         {
-            var variable = SessionState.PSVariable.Get(TCMRemoteSessionStateTcmSession);
+            var variable = GetSessionVariable();
             return variable?.Value as TcmSession;
         }
     }

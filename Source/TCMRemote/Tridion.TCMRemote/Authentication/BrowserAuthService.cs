@@ -1,4 +1,4 @@
-﻿// Copyright (c) 2024-2026 RWS Holdings plc and its subsidiaries.
+// Copyright (c) 2024-2026 RWS Holdings plc and its subsidiaries.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -45,12 +45,14 @@ namespace Tridion.TCMRemote.Authentication
         /// OIDC client identifier; defaults to <see cref="DefaultClientId"/>.
         /// </param>
         /// <param name="userAuthListener">Optional UI listener for auth start/finish events.</param>
+        /// <param name="ignoreSslErrors">Skip TLS certificate validation, for development and test environments only.</param>
         public BrowserAuthService(
             string accessManagementUrl,
             string clientId = DefaultClientId,
-            ITcmUserAuthListener? userAuthListener = null)
+            ITcmUserAuthListener? userAuthListener = null,
+            bool ignoreSslErrors = false)
         {
-            _tamClient = new TcmAccessManagementClient(accessManagementUrl)
+            _tamClient = new TcmAccessManagementClient(accessManagementUrl, ignoreSslErrors)
             {
                 UserAuthListener = userAuthListener
             };
@@ -60,5 +62,8 @@ namespace Tridion.TCMRemote.Authentication
         /// <inheritdoc/>
         public Task<string> GetAccessTokenAsync(CancellationToken cancellationToken = default)
             => _tamClient.GetAccessTokenForUserAsync(_clientId, cancellationToken);
+
+        /// <inheritdoc/>
+        public void ClearCachedTokens() => _tamClient.ClearCachedTokens(_clientId);
     }
 }

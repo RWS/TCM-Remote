@@ -1,4 +1,4 @@
-﻿// Copyright (c) 2024-2026 RWS Holdings plc and its subsidiaries.
+// Copyright (c) 2024-2026 RWS Holdings plc and its subsidiaries.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -13,6 +13,7 @@
 // limitations under the License.
 
 using System;
+using System.Linq;
 using System.Management.Automation;
 using Tridion.TCMRemote.Objects.Public;
 using Tridion.TCMRemote.OpenApiTCM30;
@@ -50,12 +51,19 @@ namespace Tridion.TCMRemote.Cmdlets.Publication
         [Parameter(Mandatory = false)]
         public string? Key { get; set; }
 
+        /// <summary>
+        /// <para type="description">TCM URIs of the parent publications in the BluePrint, e.g. tcm:0-2-1.</para>
+        /// </summary>
+        [Parameter(Mandatory = false)]
+        [Alias("Parent")]
+        public string[]? ParentPublicationId { get; set; }
+
         private TcmSession? _resolvedSession;
 
         protected override void BeginProcessing()
         {
             _resolvedSession = TcmSession
-                ?? SessionState.PSVariable.Get(TCMRemoteSessionStateTcmSession)?.Value as TcmSession;
+                ?? GetSessionVariable()?.Value as TcmSession;
 
             if (_resolvedSession == null)
                 ThrowTerminatingError(new ErrorRecord(
@@ -76,7 +84,8 @@ namespace Tridion.TCMRemote.Cmdlets.Publication
                 var publication = new Tridion.TCMRemote.OpenApiTCM30.Publication
                 {
                     Title = Title,
-                    Key = Key
+                    Key = Key,
+                    Parents = ParentPublicationId?.Select(p => new Tridion.TCMRemote.OpenApiTCM30.Link { IdRef = p.Trim() }).ToList()
                 };
 
                 var result = _resolvedSession!.Client.CreateItemAsync(publication).GetAwaiter().GetResult();

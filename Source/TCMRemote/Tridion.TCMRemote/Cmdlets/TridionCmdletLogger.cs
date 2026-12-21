@@ -32,7 +32,7 @@ namespace Tridion.TCMRemote.Cmdlets
         /// <summary>
         /// The instance of the <see cref="TridionCmdlet"/> class.
         /// </summary>
-        private static TridionCmdlet _cmdlet;
+        private static TridionCmdlet? _cmdlet;
 
         /// <summary>
         /// The progress activity identifier.
@@ -47,12 +47,12 @@ namespace Tridion.TCMRemote.Cmdlets
         /// <summary>
         /// The progress record.
         /// </summary>
-        private ProgressRecord _progressRecord;
+        private ProgressRecord? _progressRecord;
 
         /// <summary>
         /// The parent progress record.
         /// </summary>
-        private ProgressRecord _parentProgressRecord;
+        private ProgressRecord? _parentProgressRecord;
 
         /// <summary>
         /// Gets the instance of the <see cref="ILogger"/> instance.
@@ -92,7 +92,7 @@ namespace Tridion.TCMRemote.Cmdlets
 
             try
             {
-                _cmdlet.WriteProgress(_progressRecord);
+                _cmdlet?.WriteProgress(_progressRecord);
             }
             catch (PSInvalidOperationException)
             {
@@ -119,7 +119,7 @@ namespace Tridion.TCMRemote.Cmdlets
 
             try
             {
-                _cmdlet.WriteProgress(_parentProgressRecord);
+                _cmdlet?.WriteProgress(_parentProgressRecord);
             }
             catch (PSInvalidOperationException)
             {
@@ -136,7 +136,7 @@ namespace Tridion.TCMRemote.Cmdlets
         {
             try
             {
-                _cmdlet.WriteVerbose(message);
+                _cmdlet?.WriteVerbose(message);
             }
             catch (PSInvalidOperationException)
             {
@@ -152,7 +152,7 @@ namespace Tridion.TCMRemote.Cmdlets
         {
             try
             {
-                _cmdlet.WriteDebug(message);
+                _cmdlet?.WriteDebug(message);
             }
             catch (PSInvalidOperationException)
             {
@@ -168,7 +168,7 @@ namespace Tridion.TCMRemote.Cmdlets
         {
             try
             {
-                _cmdlet.WriteWarning(message);
+                _cmdlet?.WriteWarning(message);
             }
             catch (PSInvalidOperationException)
             {
@@ -181,11 +181,11 @@ namespace Tridion.TCMRemote.Cmdlets
         /// </summary>
         /// <param name="ex">Exception as a result of the error.</param>
         /// <param name="errorObject">Object that caused error.</param>
-        public void WriteError(Exception ex, object errorObject = null)
+        public void WriteError(Exception ex, object? errorObject = null)
         {
             try
             {
-                _cmdlet.WriteError(new ErrorRecord(ex, string.Empty, ErrorCategory.NotSpecified, errorObject));
+                _cmdlet?.WriteError(new ErrorRecord(ex, string.Empty, ErrorCategory.NotSpecified, errorObject));
             }
             catch (PSInvalidOperationException)
             {

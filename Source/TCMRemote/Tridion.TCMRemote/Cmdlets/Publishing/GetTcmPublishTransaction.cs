@@ -1,4 +1,4 @@
-﻿// Copyright (c) 2024-2026 RWS Holdings plc and its subsidiaries.
+// Copyright (c) 2024-2026 RWS Holdings plc and its subsidiaries.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -31,7 +31,11 @@ namespace Tridion.TCMRemote.Cmdlets.Publishing
     /// <code>Get-TcmPublishTransaction -State Waiting</code>
     /// <para>Returns all transactions currently in the Waiting state.</para>
     /// </example>
-    [Cmdlet(VerbsCommon.Get, "TcmPublishTransaction")]
+    /// <example>
+    /// <code>Get-TcmPublishTransaction -TransactionId "tcm:0-1234-66560"</code>
+    /// <para>Returns one publish transaction.</para>
+    /// </example>
+    [Cmdlet(VerbsCommon.Get, "TcmPublishTransaction", DefaultParameterSetName = "ByFilter")]
     [OutputType(typeof(PublishTransaction))]
     public sealed class GetTcmPublishTransaction : TridionCmdlet
     {
@@ -44,51 +48,59 @@ namespace Tridion.TCMRemote.Cmdlets.Publishing
         /// <summary>
         /// <para type="description">Filter by user TCM URI.</para>
         /// </summary>
-        [Parameter(Mandatory = false)]
+        [Parameter(Mandatory = false, ParameterSetName = "ByFilter")]
         public string? UserId { get; set; }
 
         /// <summary>
         /// <para type="description">Filter by publication TCM URI.</para>
         /// </summary>
-        [Parameter(Mandatory = false)]
+        [Parameter(Mandatory = false, ParameterSetName = "ByFilter")]
         public string? PublicationId { get; set; }
 
         /// <summary>
         /// <para type="description">Filter by publication target (TargetType) TCM URI.</para>
         /// </summary>
-        [Parameter(Mandatory = false)]
+        [Parameter(Mandatory = false, ParameterSetName = "ByFilter")]
         public string? TargetId { get; set; }
 
         /// <summary>
         /// <para type="description">Filter by transaction state.</para>
         /// </summary>
-        [Parameter(Mandatory = false)]
+        [Parameter(Mandatory = false, ParameterSetName = "ByFilter")]
         public PublishTransactionState? State { get; set; }
 
         /// <summary>
         /// <para type="description">Filter by publish priority.</para>
         /// </summary>
-        [Parameter(Mandatory = false)]
+        [Parameter(Mandatory = false, ParameterSetName = "ByFilter")]
         public PublishPriority? Priority { get; set; }
 
         /// <summary>
         /// <para type="description">Return transactions created on or after this date/time (UTC).</para>
         /// </summary>
-        [Parameter(Mandatory = false)]
+        [Parameter(Mandatory = false, ParameterSetName = "ByFilter")]
         public DateTimeOffset? StartDate { get; set; }
 
         /// <summary>
         /// <para type="description">Return transactions created on or before this date/time (UTC).</para>
         /// </summary>
-        [Parameter(Mandatory = false)]
+        [Parameter(Mandatory = false, ParameterSetName = "ByFilter")]
         public DateTimeOffset? EndDate { get; set; }
+
+        /// <summary>
+        /// <para type="description">TCM URI of a single publish transaction, e.g. tcm:0-1234-66560. Filters are ignored.</para>
+        /// </summary>
+        [Parameter(Mandatory = true, ParameterSetName = "ById", Position = 0, ValueFromPipelineByPropertyName = true)]
+        [Alias("Id")]
+        [ValidateNotNullOrEmpty]
+        public string TransactionId { get; set; } = string.Empty;
 
         private TcmSession? _resolvedSession;
 
         protected override void BeginProcessing()
         {
             _resolvedSession = TcmSession
-                ?? SessionState.PSVariable.Get(TCMRemoteSessionStateTcmSession)?.Value as TcmSession;
+                ?? GetSessionVariable()?.Value as TcmSession;
 
             if (_resolvedSession == null)
                 ThrowTerminatingError(new ErrorRecord(
@@ -102,6 +114,11 @@ namespace Tridion.TCMRemote.Cmdlets.Publishing
         {
             try
             {
+                if (ParameterSetName == "ById")
+                {
+                    WriteObject(_resolvedSession!.Client.GetItemAsync(TransactionId).GetAwaiter().GetResult());
+                    return;
+                }
                 WriteVerbose("Retrieving publish transactions");
                 var transactions = _resolvedSession!.Client.GetPublishTransactionsAsync(
                     userId: UserId,

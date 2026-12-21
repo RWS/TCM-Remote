@@ -1,4 +1,4 @@
-﻿// Copyright (c) 2024-2026 RWS Holdings plc and its subsidiaries.
+// Copyright (c) 2024-2026 RWS Holdings plc and its subsidiaries.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -13,9 +13,10 @@
 // limitations under the License.
 
 using System;
+using System.Linq;
+using Tridion.TCMRemote.OpenApiTCM30;
 using System.Management.Automation;
 using Tridion.TCMRemote.Objects.Public;
-using Tridion.TCMRemote.OpenApiTCM30;
 
 namespace Tridion.TCMRemote.Cmdlets.User
 {
@@ -56,12 +57,18 @@ namespace Tridion.TCMRemote.Cmdlets.User
         [Parameter(Mandatory = false)]
         public bool IsEnabled { get; set; } = true;
 
+        /// <summary>
+        /// <para type="description">TCM URIs of the groups to add the new trustee to, e.g. tcm:0-2-65568. Membership of the System Administrator group grants administrator rights.</para>
+        /// </summary>
+        [Parameter(Mandatory = false)]
+        public string[]? MemberOf { get; set; }
+
         private TcmSession? _resolvedSession;
 
         protected override void BeginProcessing()
         {
             _resolvedSession = TcmSession
-                ?? SessionState.PSVariable.Get(TCMRemoteSessionStateTcmSession)?.Value as TcmSession;
+                ?? GetSessionVariable()?.Value as TcmSession;
 
             if (_resolvedSession == null)
                 ThrowTerminatingError(new ErrorRecord(
@@ -83,7 +90,8 @@ namespace Tridion.TCMRemote.Cmdlets.User
                 {
                     Title = Title,
                     Description = Description,
-                    IsEnabled = IsEnabled
+                    IsEnabled = IsEnabled,
+                    GroupMemberships = MemberOf?.Select(g => new GroupMembership { Group = new Link { IdRef = g.Trim() } }).ToList()
                 };
 
                 var result = _resolvedSession!.Client.CreateItemAsync(user).GetAwaiter().GetResult();

@@ -1,4 +1,4 @@
-﻿// Copyright (c) 2024-2026 RWS Holdings plc and its subsidiaries.
+// Copyright (c) 2024-2026 RWS Holdings plc and its subsidiaries.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -13,80 +13,81 @@
 // limitations under the License.
 
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Management.Automation;
-using Tridion.TCMRemote.Objects.Public;
 using Tridion.TCMRemote.OpenApiTCM30;
 
 namespace Tridion.TCMRemote.Cmdlets.Publishing
 {
     /// <summary>
-    /// <para type="synopsis">Unpublishes one or more Tridion Sites content items from a publish target.</para>
-    /// <para type="description">Unpublish-TcmItem submits an unpublish transaction for the specified item(s) and publish target. Returns the PublishTransactionsCreationResult from the server. Use -WhatIf to preview the operation.</para>
+    /// <para type="synopsis">Unpublishes one or more Tridion Sites items from one or more targets.</para>
+    /// <para type="description">Unpublish-TcmItem removes the items from the selected targets.</para>
+    /// <para type="description">Items received over the pipeline are collected and sent as one request, so the server creates the transactions in a single call. Returns the PublishTransactionsCreationResult from the server. Use -WhatIf to preview.</para>
     /// </summary>
     /// <example>
     /// <code>Unpublish-TcmItem -ItemId "tcm:1-2-64" -PublishTargetId "tcm:0-1-65537"</code>
-    /// <para>Unpublishes a page from the specified publish target.</para>
+    /// <para>Unpublishes a page from the specified target type.</para>
     /// </example>
-    [Cmdlet(VerbsData.Unpublish, "TcmItem", SupportsShouldProcess = true)]
+    /// <example>
+    /// <code>Unpublish-TcmItem -ItemId "tcm:1-2-64","tcm:1-3-64" -PublishTargetId "Live","Staging" -Priority High</code>
+    /// <para>Unpublishes two pages from the Live and Staging purposes with high priority.</para>
+    /// </example>
+    /// <example>
+    /// <code>Get-TcmItemsInContainer -ContainerId "tcm:1-5-4" | Where-Object { $_.Id -like "*-64" } | Unpublish-TcmItem -PublishTargetId "Staging"</code>
+    /// <para>Unpublishes every page of a structure group in one request.</para>
+    /// </example>
+    [Cmdlet("Unpublish", "TcmItem", SupportsShouldProcess = true)]
     [OutputType(typeof(PublishTransactionsCreationResult))]
-    public sealed class UnpublishTcmItem : TridionCmdlet
+    public sealed class UnpublishTcmItem : TcmApiCmdlet
     {
-        /// <summary>
-        /// <para type="description">Session to use. When omitted, the session stored by New-TcmSession is used.</para>
-        /// </summary>
-        [Parameter(Mandatory = false)]
-        public TcmSession? TcmSession { get; set; }
+        private readonly List<string> _itemIds = new List<string>();
 
         /// <summary>
-        /// <para type="description">TCM URI of the item to unpublish, e.g. "tcm:1-2-64".</para>
+        /// <para type="description">TCM URIs of the items, e.g. "tcm:1-2-64". Accepts pipeline input.</para>
         /// </summary>
         [Parameter(Mandatory = true, Position = 0, ValueFromPipeline = true, ValueFromPipelineByPropertyName = true)]
+        [Alias("Id")]
         [ValidateNotNullOrEmpty]
-        public string ItemId { get; set; } = string.Empty;
+        public string[] ItemId { get; set; } = Array.Empty<string>();
 
         /// <summary>
-        /// <para type="description">TCM URI of the publish target (publication target), e.g. "tcm:0-1-65537".</para>
+        /// <para type="description">TCM URIs of target types (e.g. "tcm:0-1-65537") or target purposes (e.g. "Live", "Staging").</para>
         /// </summary>
         [Parameter(Mandatory = true, Position = 1)]
+        [Alias("TargetId", "Target")]
         [ValidateNotNullOrEmpty]
-        public string PublishTargetId { get; set; } = string.Empty;
+        public string[] PublishTargetId { get; set; } = Array.Empty<string>();
+
+        /// <summary>
+        /// <para type="description">Priority of the publish transactions: Low, Normal or High.</para>
+        /// </summary>
+        [Parameter(Mandatory = false)]
+        public PublishPriority? Priority { get; set; }
 
         protected override void ProcessRecord()
         {
-            try
-            {
-                if (!ShouldProcess(ItemId, $"Unpublish from [{PublishTargetId}]"))
-                    return;
-
-                var session = ResolveSession(TcmSession);
-                if (session == null) return;
-
-                var request = new UnPublishRequest
-                {
-                    Ids                 = new[] { ItemId },
-                    TargetIdsOrPurposes = new[] { PublishTargetId }
-                };
-
-                WriteVerbose($"Unpublishing [{ItemId}] from [{PublishTargetId}]");
-                var result = session.Client.UnpublishAsync(request).GetAwaiter().GetResult();
-                WriteObject(result);
-            }
-            catch (Exception ex)
-            {
-                WriteError(new ErrorRecord(ex, "UnpublishTcmItemFailed", ErrorCategory.WriteError, ItemId));
-            }
+            _itemIds.AddRange(ItemId.Where(id => !string.IsNullOrWhiteSpace(id)).Select(id => id.Trim()));
         }
 
-        private TcmSession? ResolveSession(TcmSession? explicit_)
+        protected override void EndProcessing()
         {
-            if (explicit_ != null) return explicit_;
-            var variable = SessionState.PSVariable.Get(TCMRemoteSessionStateTcmSession);
-            var session  = variable?.Value as TcmSession;
-            if (session == null)
-                WriteError(new ErrorRecord(
-                    new InvalidOperationException(TCMRemoteSessionStateTcmSessionException),
-                    "NoTcmSession", ErrorCategory.InvalidOperation, null));
-            return session;
+            if (_itemIds.Count > 0)
+            {
+                var targets = string.Join(", ", PublishTargetId);
+                if (ShouldProcess(string.Join(", ", _itemIds), $"Unpublish from [{targets}]"))
+                {
+                    var request = new UnPublishRequest
+                    {
+                        Ids = _itemIds.ToList(),
+                        TargetIdsOrPurposes = PublishTargetId.ToList(),
+                        Priority = Priority
+                    };
+                    WriteVerbose($"Unpublishing [{_itemIds.Count}] item(s) from [{targets}]");
+                    InvokeApi(api => api.UnpublishAsync(request), "UnpublishTcmItemFailed", _itemIds, enumerateCollection: false);
+                }
+            }
+            base.EndProcessing();
         }
     }
 }

@@ -1,4 +1,4 @@
-﻿// Copyright (c) 2024-2026 RWS Holdings plc and its subsidiaries.
+// Copyright (c) 2024-2026 RWS Holdings plc and its subsidiaries.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -12,12 +12,12 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using System;
 using System.Collections.Generic;
 using System.Net.Http;
 using Tridion.TCMRemote.Connection.Exceptions;
+using Tridion.TCMRemote.HelperClasses;
 
 namespace Tridion.TCMRemote.Authentication
 {
@@ -35,19 +35,19 @@ namespace Tridion.TCMRemote.Authentication
         /// (<c>Access Management Url</c>) key formats returned by different server versions.
         /// </summary>
         /// <param name="tcmServerUrl">Root URL of the Tridion Sites server.</param>
+        /// <param name="ignoreSslErrors">Skip TLS certificate validation, for development and test environments only.</param>
         /// <returns>Access Management base URL.</returns>
         /// <exception cref="TcmClientException">
         /// Thrown when the capabilities endpoint is unreachable or when Access Management is not installed.
         /// </exception>
-        public static string GetAccessManagementUrl(string tcmServerUrl)
+        public static string GetAccessManagementUrl(string tcmServerUrl, bool ignoreSslErrors = false)
         {
             var baseUrl = tcmServerUrl.TrimEnd('/');
             string json;
 
             try
             {
-                using var httpClient = new HttpClient();
-                httpClient.Timeout = TimeSpan.FromSeconds(30);
+                using var httpClient = TcmHttpClientFactory.Create(ignoreSslErrors, TimeSpan.FromSeconds(30));
 
                 var response = httpClient.GetAsync($"{baseUrl}{CapabilitiesPath}").GetAwaiter().GetResult();
                 if (!response.IsSuccessStatusCode)

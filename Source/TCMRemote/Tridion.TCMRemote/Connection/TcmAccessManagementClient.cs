@@ -14,14 +14,14 @@
 
 using System;
 using System.Collections.Generic;
-using System.Net.Http;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Duende.IdentityModel.Client;
 using Duende.IdentityModel.OidcClient;
-using Duende.IdentityModel.OidcClient.Infrastructure;
 using Tridion.TCMRemote.Connection.Exceptions;
+using Tridion.TCMRemote.HelperClasses;
 
 namespace Tridion.TCMRemote.Connection
 {
@@ -32,15 +32,16 @@ namespace Tridion.TCMRemote.Connection
     ///   <item>Client Credentials — for server-to-server automation (ClientId + ClientSecret).</item>
     ///   <item>Authorization Code with PKCE — for interactive user login via the system browser.</item>
     /// </list>
-    /// Tokens are cached per <c>clientId</c> and automatically refreshed using the stored refresh
-    /// token before they expire.
+    /// Tokens are cached per client identifier and Access Management URL, and refreshed using the
+    /// stored refresh token before they expire.
     /// </summary>
     /// <remarks>
-    /// This class is modelled on the <c>AccessManagementDesktopClient</c> from the Tridion Access
-    /// Management SDK and is safe to share across multiple cmdlet invocations within a single
-    /// PowerShell session.
+    /// This is a port of <c>Tridion.AccessManagement.Client.Desktop.AccessManagementDesktopClient</c>
+    /// (Tridion Access Management R&amp;D standard client) without its WinForms dependency, so it runs on
+    /// Windows PowerShell 5.1 as well as PowerShell 7+ on Windows, Linux and macOS. Keep the two in sync:
+    /// same scopes, same token endpoint, same cache key, same LoggedIn landing page.
     /// </remarks>
-    public sealed class TcmAccessManagementClient : IDisposable
+    public sealed class TcmAccessManagementClient
     {
         // ------------------------------------------------------------------ inner types
 
@@ -54,283 +55,234 @@ namespace Tridion.TCMRemote.Connection
 
         // ------------------------------------------------------------------ fields
 
-        private static readonly SemaphoreSlim _semaphore = new SemaphoreSlim(1, 1);
-        private static readonly Dictionary<string, Tokens> _tokensCache =
-            new Dictionary<string, Tokens>(StringComparer.OrdinalIgnoreCase);
+        /// <summary>Scopes requested for interactive users, identical to the Access Management Desktop client.</summary>
+        internal const string OidcScope = "openid profile email role forwarded offline_access";
+
+        /// <summary>How long the browser login may take, generous enough for multi-factor authentication.</summary>
+        internal static readonly TimeSpan InteractiveLoginTimeout = TimeSpan.FromMinutes(5);
+
+        private static readonly Dictionary<string, Tokens> _tokensCache = new Dictionary<string, Tokens>(StringComparer.OrdinalIgnoreCase);
+        private static readonly SemaphoreSlim _tokensCacheSemaphore = new SemaphoreSlim(1, 1);
 
         private readonly string _accessManagementBaseUrl;
-        private readonly Policy _oidcPolicy;
-        private bool _disposed;
+        private readonly bool _ignoreSslErrors;
+        private readonly Policy _oidcPolicy = new Policy
+        {
+            Discovery = new DiscoveryPolicy
+            {
+                ValidateIssuerName = false,
+                RequireHttps = false,
+                AuthorityValidationStrategy = new StringComparisonAuthorityValidationStrategy(StringComparison.OrdinalIgnoreCase)
+            }
+        };
+
+        private string TokenEndpointUrl => $"{_accessManagementBaseUrl}/connect/token";
 
         // ------------------------------------------------------------------ public surface
 
-        /// <summary>
-        /// How long before the token expires the client should proactively refresh it.
-        /// Default is 1 minute.
-        /// </summary>
+        /// <summary>How long before the token expires the client proactively refreshes it. Default is 1 minute.</summary>
         public TimeSpan RefreshBeforeExpiration { get; set; } = TimeSpan.FromMinutes(1);
 
-        /// <summary>
-        /// Optional listener that receives notifications when interactive browser
-        /// authentication starts and finishes (useful for showing UI feedback).
-        /// </summary>
+        /// <summary>Optional listener notified when interactive browser authentication starts and finishes.</summary>
         public ITcmUserAuthListener? UserAuthListener { get; set; }
+
+        /// <summary>Access Management base URL this client authenticates against.</summary>
+        public string AccessManagementBaseUrl => _accessManagementBaseUrl;
 
         // ------------------------------------------------------------------ constructor
 
-        /// <summary>
-        /// Initialises a new <see cref="TcmAccessManagementClient"/>.
-        /// </summary>
-        /// <param name="accessManagementBaseUrl">
-        /// Base URL of the Tridion Access Management server,
-        /// e.g. <c>https://tridion.example.com/access-management</c>.
-        /// </param>
-        public TcmAccessManagementClient(string accessManagementBaseUrl)
+        /// <summary>Initialises a new <see cref="TcmAccessManagementClient"/>.</summary>
+        /// <param name="accessManagementBaseUrl">Base URL of Tridion Access Management, e.g. <c>https://tridion.example.com/access-management</c>.</param>
+        /// <param name="ignoreSslErrors">Skip TLS certificate validation, for development and test environments only.</param>
+        public TcmAccessManagementClient(string accessManagementBaseUrl, bool ignoreSslErrors = false)
         {
             if (string.IsNullOrWhiteSpace(accessManagementBaseUrl))
                 throw new ArgumentNullException(nameof(accessManagementBaseUrl));
 
             _accessManagementBaseUrl = accessManagementBaseUrl.TrimEnd('/');
-
-            _oidcPolicy = new Policy
-            {
-                Discovery = new DiscoveryPolicy
-                {
-                    ValidateIssuerName = false,
-                    RequireHttps = false,
-                    AuthorityValidationStrategy = new StringComparisonAuthorityValidationStrategy()
-                }
-            };
+            _ignoreSslErrors = ignoreSslErrors;
         }
 
         // ------------------------------------------------------------------ public methods
 
         /// <summary>
         /// Acquires an access token using the OAuth2 Client Credentials flow.
-        /// The token is cached and automatically refreshed when it is about to expire.
+        /// The token is cached and re-requested when it is about to expire.
         /// </summary>
-        /// <param name="clientId">The client identifier registered in Access Management.</param>
-        /// <param name="clientSecret">The client secret registered in Access Management.</param>
-        /// <param name="cancellationToken">Optional cancellation token.</param>
-        /// <returns>A valid bearer access token.</returns>
         public async Task<string> GetAccessTokenForClientCredentialsAsync(
             string clientId,
             string clientSecret,
             CancellationToken cancellationToken = default)
         {
-            await _semaphore.WaitAsync(cancellationToken).ConfigureAwait(false);
+            await _tokensCacheSemaphore.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
-                var cacheKey = clientId;
-                var cached = await GetValidCachedTokenAsync(cacheKey, cancellationToken).ConfigureAwait(false);
-                if (cached != null) return cached.AccessToken;
-
-                using var httpClient = new HttpClient();
-                var disco = await httpClient.GetDiscoveryDocumentAsync(
-                    new DiscoveryDocumentRequest { Address = _accessManagementBaseUrl, Policy = _oidcPolicy.Discovery },
-                    cancellationToken).ConfigureAwait(false);
-
-                if (disco.IsError)
-                    throw new TcmClientException($"OIDC discovery failed: {disco.Error}");
-
-                var tokenResponse = await httpClient.RequestClientCredentialsTokenAsync(
-                    new ClientCredentialsTokenRequest
-                    {
-                        Address = disco.TokenEndpoint,
-                        ClientId = clientId,
-                        ClientSecret = clientSecret,
-                        Scope = "openid profile email role forwarded offline_access"
-                    }, cancellationToken).ConfigureAwait(false);
-
-                if (tokenResponse.IsError)
-                    throw new TcmTokenException(
-                        $"Client credentials token request failed: {tokenResponse.Error} — {tokenResponse.ErrorDescription}",
-                        MapTokenErrorCode(tokenResponse.Error));
-
-                var tokens = new Tokens
+                var tokens = await GetCachedTokensAsync(clientId, cancellationToken).ConfigureAwait(false);
+                if (tokens == null)
                 {
-                    AccessToken = tokenResponse.AccessToken!,
-                    RefreshToken = tokenResponse.RefreshToken,
-                    AccessTokenExpiration = DateTimeOffset.UtcNow.AddSeconds(tokenResponse.ExpiresIn)
-                };
-                _tokensCache[cacheKey] = tokens;
+                    using var httpClient = TcmHttpClientFactory.Create(_ignoreSslErrors, TimeSpan.FromSeconds(100));
+                    // Same as the Access Management Desktop client: no scope, Access Management grants the client's configured scopes
+                    var response = await httpClient.RequestClientCredentialsTokenAsync(
+                        new ClientCredentialsTokenRequest
+                        {
+                            Address = TokenEndpointUrl,
+                            ClientId = clientId,
+                            ClientSecret = clientSecret
+                        }, cancellationToken).ConfigureAwait(false);
+
+                    ThrowOnError(response, "Error requesting Access Token");
+
+                    tokens = new Tokens
+                    {
+                        AccessToken = response.AccessToken!,
+                        RefreshToken = response.RefreshToken,
+                        AccessTokenExpiration = DateTimeOffset.UtcNow.AddSeconds(response.ExpiresIn)
+                    };
+                }
+                _tokensCache[GetTokensCacheKey(clientId)] = tokens;
                 return tokens.AccessToken;
             }
             finally
             {
-                _semaphore.Release();
+                _tokensCacheSemaphore.Release();
             }
         }
 
         /// <summary>
         /// Acquires an access token for a human user via an interactive browser login
-        /// (Authorization Code flow with PKCE).
-        /// The token is cached and automatically refreshed using the stored refresh token.
+        /// (Authorization Code flow with PKCE). The token is cached and refreshed using the refresh token.
         /// </summary>
-        /// <param name="applicationClientId">
-        /// The public client identifier configured in Access Management for desktop/interactive use,
-        /// e.g. <c>Tridion_Sites_Desktop_Client</c>.
-        /// </param>
+        /// <param name="applicationClientId">Public client identifier configured in Access Management, e.g. <c>Tridion_Sites_Desktop_Client</c>.</param>
         /// <param name="cancellationToken">Optional cancellation token.</param>
-        /// <returns>A valid bearer access token.</returns>
         public async Task<string> GetAccessTokenForUserAsync(
             string applicationClientId,
             CancellationToken cancellationToken = default)
         {
-            await _semaphore.WaitAsync(cancellationToken).ConfigureAwait(false);
+            await _tokensCacheSemaphore.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
-                var cacheKey = applicationClientId;
-                var cached = await GetValidCachedTokenAsync(cacheKey, cancellationToken).ConfigureAwait(false);
-                if (cached != null) return cached.AccessToken;
+                var tokens = await GetCachedTokensAsync(applicationClientId, cancellationToken).ConfigureAwait(false)
+                             ?? await AuthenticateUserAsync(applicationClientId, cancellationToken).ConfigureAwait(false);
 
-                var tokens = await AuthenticateUserAsync(applicationClientId, cancellationToken).ConfigureAwait(false);
-                _tokensCache[cacheKey] = tokens;
+                _tokensCache[GetTokensCacheKey(applicationClientId)] = tokens;
                 return tokens.AccessToken;
             }
             finally
             {
-                _semaphore.Release();
+                _tokensCacheSemaphore.Release();
             }
         }
 
-        /// <summary>Signs out the currently cached user session and revokes any stored tokens.</summary>
-        public async Task SignOutUserAsync(
-            string applicationClientId,
-            CancellationToken cancellationToken = default)
+        /// <summary>
+        /// Forgets the cached tokens of <paramref name="clientId"/> for this Access Management instance,
+        /// so the next call authenticates again (for example as another user).
+        /// </summary>
+        public void ClearCachedTokens(string clientId)
         {
-            await _semaphore.WaitAsync(cancellationToken).ConfigureAwait(false);
+            _tokensCacheSemaphore.Wait();
             try
             {
-                _tokensCache.Remove(applicationClientId);
-
-                using var httpClient = new HttpClient();
-                var disco = await httpClient.GetDiscoveryDocumentAsync(
-                    new DiscoveryDocumentRequest { Address = _accessManagementBaseUrl, Policy = _oidcPolicy.Discovery },
-                    cancellationToken).ConfigureAwait(false);
-
-                if (!disco.IsError && !string.IsNullOrEmpty(disco.EndSessionEndpoint))
-                {
-                    var endSessionUrl = $"{disco.EndSessionEndpoint}?client_id={Uri.EscapeDataString(applicationClientId)}";
-                    OpenBrowser(endSessionUrl);
-                }
+                _tokensCache.Remove(GetTokensCacheKey(clientId));
             }
             finally
             {
-                _semaphore.Release();
+                _tokensCacheSemaphore.Release();
             }
-        }
-
-        /// <inheritdoc/>
-        public void Dispose()
-        {
-            _disposed = true;
         }
 
         // ------------------------------------------------------------------ private methods
 
-        private async Task<Tokens?> GetValidCachedTokenAsync(string cacheKey, CancellationToken cancellationToken)
+        private string GetTokensCacheKey(string clientId) => $"{clientId}@{_accessManagementBaseUrl}";
+
+        private async Task<Tokens?> GetCachedTokensAsync(string clientId, CancellationToken cancellationToken)
         {
-            if (!_tokensCache.TryGetValue(cacheKey, out var tokens))
+            if (!_tokensCache.TryGetValue(GetTokensCacheKey(clientId), out var tokens))
                 return null;
 
-            // Token is still valid with headroom
-            if (tokens.AccessTokenExpiration - RefreshBeforeExpiration > DateTimeOffset.UtcNow)
+            if (tokens.AccessTokenExpiration > DateTimeOffset.UtcNow + RefreshBeforeExpiration)
                 return tokens;
 
-            // Try to refresh using the stored refresh token
-            if (!string.IsNullOrEmpty(tokens.RefreshToken))
-            {
-                try
-                {
-                    await RefreshTokensAsync(cacheKey, tokens, cancellationToken).ConfigureAwait(false);
-                    return _tokensCache.TryGetValue(cacheKey, out var refreshed) ? refreshed : null;
-                }
-                catch (TcmTokenException)
-                {
-                    _tokensCache.Remove(cacheKey);
-                    throw;
-                }
-            }
+            if (string.IsNullOrWhiteSpace(tokens.RefreshToken))
+                return null;
 
-            _tokensCache.Remove(cacheKey);
-            return null;
+            try
+            {
+                await RefreshTokensAsync(clientId, tokens, cancellationToken).ConfigureAwait(false);
+                return tokens;
+            }
+            catch (TcmTokenException)
+            {
+                // Refresh token expired or revoked: forget it and let the caller authenticate again
+                _tokensCache.Remove(GetTokensCacheKey(clientId));
+                return null;
+            }
         }
 
-        private async Task RefreshTokensAsync(string cacheKey, Tokens tokens, CancellationToken cancellationToken)
+        private async Task RefreshTokensAsync(string clientId, Tokens tokens, CancellationToken cancellationToken)
         {
-            using var httpClient = new HttpClient();
-            var disco = await httpClient.GetDiscoveryDocumentAsync(
-                new DiscoveryDocumentRequest { Address = _accessManagementBaseUrl, Policy = _oidcPolicy.Discovery },
-                cancellationToken).ConfigureAwait(false);
-
-            if (disco.IsError)
-                throw new TcmClientException($"OIDC discovery failed during token refresh: {disco.Error}");
-
-            var refreshResponse = await httpClient.RequestRefreshTokenAsync(
+            using var httpClient = TcmHttpClientFactory.Create(_ignoreSslErrors, TimeSpan.FromSeconds(100));
+            var response = await httpClient.RequestRefreshTokenAsync(
                 new RefreshTokenRequest
                 {
-                    Address = disco.TokenEndpoint,
+                    Address = TokenEndpointUrl,
+                    ClientId = clientId, // required by Access Management for public clients
                     RefreshToken = tokens.RefreshToken!
                 }, cancellationToken).ConfigureAwait(false);
 
-            if (refreshResponse.IsError)
-            {
-                _tokensCache.Remove(cacheKey);
-                throw new TcmTokenException(
-                    $"Token refresh failed: {refreshResponse.Error} — {refreshResponse.ErrorDescription}",
-                    MapTokenErrorCode(refreshResponse.Error));
-            }
+            ThrowOnError(response, "Error requesting Refresh Token");
 
-            _tokensCache[cacheKey] = new Tokens
-            {
-                AccessToken = refreshResponse.AccessToken!,
-                IdentityToken = refreshResponse.IdentityToken,
-                RefreshToken = refreshResponse.RefreshToken ?? tokens.RefreshToken,
-                AccessTokenExpiration = DateTimeOffset.UtcNow.AddSeconds(refreshResponse.ExpiresIn)
-            };
+            tokens.AccessToken = response.AccessToken!;
+            tokens.IdentityToken = response.IdentityToken ?? tokens.IdentityToken;
+            tokens.RefreshToken = response.RefreshToken ?? tokens.RefreshToken;
+            tokens.AccessTokenExpiration = DateTimeOffset.UtcNow.AddSeconds(response.ExpiresIn);
         }
 
         private async Task<Tokens> AuthenticateUserAsync(string clientId, CancellationToken cancellationToken)
         {
-            using var localEndpoint = new TcmLocalHttpEndpoint();
-            localEndpoint.StartListening();
-
-            var oidcOptions = new OidcClientOptions
-            {
-                Authority = _accessManagementBaseUrl,
-                ClientId = clientId,
-                Scope = "openid profile email role forwarded offline_access",
-                RedirectUri = localEndpoint.BaseUrl,
-                Policy = _oidcPolicy
-            };
-
-            var oidcClient = new OidcClient(oidcOptions);
-            var loginRequest = await oidcClient.PrepareLoginAsync(cancellationToken: cancellationToken)
-                                               .ConfigureAwait(false);
-
-            var cts = new CancellationTokenSource();
-            UserAuthListener?.OnAuthStarting(cts);
-
+            using var timeoutCts = new CancellationTokenSource(InteractiveLoginTimeout);
+            using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutCts.Token);
+            var token = linkedCts.Token;
+            UserAuthListener?.OnAuthStarting(linkedCts);
             try
             {
-                OpenBrowser(loginRequest.StartUrl);
+                using var localHttpEndpoint = new TcmLocalHttpEndpoint();
+                var oidcClient = new OidcClient(new OidcClientOptions
+                {
+                    Authority = _accessManagementBaseUrl,
+                    ClientId = clientId,
+                    Scope = OidcScope,
+                    RedirectUri = localHttpEndpoint.BaseUrl,
+                    Policy = _oidcPolicy,
+                    BackchannelHandler = TcmHttpClientFactory.CreateHandler(_ignoreSslErrors)
+                });
 
-                localEndpoint.AwaitHttpRequest(cts.Token);
+                AuthorizeState state = await oidcClient.PrepareLoginAsync(cancellationToken: token).ConfigureAwait(false);
 
-                // Send a simple "you can close this window" page to the browser
-                await localEndpoint.WriteHttpResponseAsync(
-                    "text/html; charset=utf-8",
-                    "<html><body><h2>Authentication successful</h2>" +
-                    "<p>You may close this window and return to PowerShell.</p></body></html>",
-                    cts.Token).ConfigureAwait(false);
+                localHttpEndpoint.StartListening();
+                OpenBrowser(state.StartUrl);
 
-                var requestData = localEndpoint.GetRequestData();
-                var loginResult = await oidcClient.ProcessResponseAsync(requestData, loginRequest, cancellationToken: cancellationToken)
-                                                  .ConfigureAwait(false);
+                try
+                {
+                    localHttpEndpoint.AwaitHttpRequest(token);
+                }
+                catch (OperationCanceledException) when (timeoutCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+                {
+                    throw new TcmClientException($"Interactive authentication timed out after {InteractiveLoginTimeout.TotalMinutes} minutes. Complete the login in the browser window that opened, or use -ClientId/-ClientSecret for unattended scenarios.");
+                }
 
+                var data = localHttpEndpoint.GetRequestData();
+                if (string.IsNullOrEmpty(data))
+                    throw new TcmClientException("No data received from Access Management.");
+
+                // Land the browser on the standard Access Management page, like every other Tridion desktop client
+                await localHttpEndpoint.SendHttpRedirectAsync(
+                    $"{_accessManagementBaseUrl}/Account/LoggedIn?clientId={Uri.EscapeDataString(clientId)}", token).ConfigureAwait(false);
+
+                LoginResult loginResult = await oidcClient.ProcessResponseAsync(data, state, cancellationToken: token).ConfigureAwait(false);
                 if (loginResult.IsError)
-                    throw new TcmClientException($"Authentication failed: {loginResult.Error}");
+                    throw new TcmClientException("Error processing authentication response: " + loginResult.Error, loginResult.TokenResponse?.Exception!);
+                if (string.IsNullOrEmpty(loginResult.AccessToken))
+                    throw new TcmClientException("No Access Token received.");
 
                 return new Tokens
                 {
@@ -350,21 +302,42 @@ namespace Tridion.TCMRemote.Connection
         {
             try
             {
-                if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
-                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true });
-                else if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
-                    System.Diagnostics.Process.Start("xdg-open", url);
-                else if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
-                    System.Diagnostics.Process.Start("open", url);
+                Process.Start(new ProcessStartInfo { FileName = url, UseShellExecute = true });
             }
-            catch (Exception ex)
+            catch
             {
-                throw new TcmClientException($"Failed to open browser for authentication: {ex.Message}", ex);
+                try
+                {
+                    if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
+                        Process.Start("xdg-open", url);
+                    else if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
+                        Process.Start("open", url);
+                    else
+                        throw;
+                }
+                catch (Exception ex)
+                {
+                    throw new TcmClientException($"Failed to open a browser for authentication, open this url manually: {url}", ex);
+                }
             }
         }
 
-        private static TcmTokenErrorCode MapTokenErrorCode(string? error) =>
-            error switch
+        private static void ThrowOnError(TokenResponse response, string messagePrefix)
+        {
+            if (!response.IsError) return;
+
+            var message = $"{messagePrefix}: {response.Error}";
+            if (!string.IsNullOrEmpty(response.ErrorDescription))
+                message += $" — {response.ErrorDescription}";
+
+            if (response.ErrorType == ResponseErrorType.Protocol)
+                throw new TcmTokenException(message, GetTokenErrorCode(response.Error));
+
+            throw new TcmClientException(message, response.Exception!);
+        }
+
+        private static TcmTokenErrorCode GetTokenErrorCode(string? error) =>
+            (error ?? string.Empty).ToLowerInvariant() switch
             {
                 "invalid_request"        => TcmTokenErrorCode.InvalidRequest,
                 "invalid_client"         => TcmTokenErrorCode.InvalidClient,

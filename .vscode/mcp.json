@@ -1,0 +1,22 @@
+{
+	"servers": {
+		"TcmRemoteMcpServer": {
+			"type": "stdio",
+			"command": "pwsh",
+			"args": [
+				"-NoProfile",
+				"-Command",
+				"& { Import-Module TCMRemote; Start-TcmRemoteMcpServer -LogFilePath \"${workspaceFolder}/TcmRemoteMcpServer.log\" }"
+			]
+		},
+		"TcmRemoteMcpServerDEBUG": {
+			"type": "stdio",
+			"command": "pwsh",
+			"args": [
+				"-NoProfile",
+				"-File",
+				"${workspaceFolder}/.vscode/Debug-TcmRemoteMcpServer.ps1"
+			]
+		}
+	}
+}

@@ -1,4 +1,4 @@
-﻿// Copyright (c) 2024-2026 RWS Holdings plc and its subsidiaries.
+// Copyright (c) 2024-2026 RWS Holdings plc and its subsidiaries.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -28,7 +28,7 @@ namespace Tridion.TCMRemote.Cmdlets.PublicationTarget
     /// <para>Returns all publication targets.</para>
     /// </example>
     /// <example>
-    /// <code>Get-TcmPublicationTarget | Where-Object { $_.Title -like "*Live*" }</code>
+    /// <code>Get-TcmPublicationTarget -Title "*Live*"</code>
     /// <para>Returns publication targets whose title contains "Live".</para>
     /// </example>
     [Cmdlet(VerbsCommon.Get, "TcmPublicationTarget")]
@@ -41,12 +41,19 @@ namespace Tridion.TCMRemote.Cmdlets.PublicationTarget
         [Parameter(Mandatory = false, ValueFromPipelineByPropertyName = true)]
         public TcmSession? TcmSession { get; set; }
 
+        /// <summary>
+        /// <para type="description">Only return targets whose title matches this wildcard pattern, e.g. "*Live*".</para>
+        /// </summary>
+        [Parameter(Mandatory = false, Position = 0)]
+        [SupportsWildcards]
+        public string? Title { get; set; }
+
         private TcmSession? _resolvedSession;
 
         protected override void BeginProcessing()
         {
             _resolvedSession = TcmSession
-                ?? SessionState.PSVariable.Get(TCMRemoteSessionStateTcmSession)?.Value as TcmSession;
+                ?? GetSessionVariable()?.Value as TcmSession;
 
             if (_resolvedSession == null)
                 ThrowTerminatingError(new ErrorRecord(
@@ -62,8 +69,12 @@ namespace Tridion.TCMRemote.Cmdlets.PublicationTarget
             {
                 WriteVerbose("Retrieving publication targets");
                 var targets = _resolvedSession!.Client.GetTargetTypesAsync().GetAwaiter().GetResult();
+                var titlePattern = string.IsNullOrEmpty(Title) ? null : new WildcardPattern(Title, WildcardOptions.IgnoreCase);
                 foreach (var target in targets)
+                {
+                    if (titlePattern != null && !titlePattern.IsMatch(target.Title ?? string.Empty)) continue;
                     WriteObject(target);
+                }
             }
             catch (Exception ex)
             {

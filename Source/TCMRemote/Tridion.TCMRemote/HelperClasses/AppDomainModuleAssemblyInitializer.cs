@@ -46,6 +46,10 @@ namespace Tridion.TCMRemote.HelperClasses
     ///   System.ComponentModel.Annotations       4.2.0          →  5.0.0 (shipped)
     ///   Duende.IdentityModel                    (any)           →  shipped
     ///   Duende.IdentityModel.OidcClient         (any)           →  shipped
+    ///
+    /// Any other assembly requested by name that ships in the module folder (System.Buffers,
+    /// System.Numerics.Vectors, System.Threading.Tasks.Extensions, ...) is loaded from there on demand,
+    /// whatever version was requested, so a missing entry in the list above can no longer break login.
     /// </summary>
     public class AppDomainModuleAssemblyInitializer : IModuleAssemblyInitializer
     {
@@ -76,31 +80,47 @@ namespace Tridion.TCMRemote.HelperClasses
 
         // ------------------------------------------------------------------ helpers
 
+        private static readonly string _moduleFolder =
+            Path.GetDirectoryName(typeof(AppDomainModuleAssemblyInitializer).Assembly.Location)!;
+
         private static void PreloadAssembly(string assemblyFileName)
         {
-            var filePath = Path.Combine(
-                Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location)!,
-                assemblyFileName + ".dll");
-
+            var filePath = Path.Combine(_moduleFolder, assemblyFileName + ".dll");
             if (!File.Exists(filePath)) return;
 
             var assembly = Assembly.LoadFrom(filePath);
             _forcedLoadedAssemblies.GetOrAdd(assemblyFileName, assembly);
         }
 
+        /// <summary>Returns the preloaded assembly, or loads it from the module folder when the module ships it.</summary>
+        private static Assembly? ResolveFromModuleFolder(string name)
+        {
+            if (_forcedLoadedAssemblies.TryGetValue(name, out var preloaded))
+                return preloaded;
+
+            var filePath = Path.Combine(_moduleFolder, name + ".dll");
+            if (!File.Exists(filePath))
+                return null; // not ours, let the runtime continue
+
+            try
+            {
+                return _forcedLoadedAssemblies.GetOrAdd(name, _ => Assembly.LoadFrom(filePath));
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
 #if NET48
         private static Assembly? ResolveAssembly_NetFramework(object sender, ResolveEventArgs args)
         {
-            var name = new AssemblyName(args.Name).Name!;
-            _forcedLoadedAssemblies.TryGetValue(name, out var outAssembly);
-            return outAssembly;
+            return ResolveFromModuleFolder(new AssemblyName(args.Name).Name!);
         }
 #else
         private static Assembly? ResolveAssembly_NetCore(AssemblyLoadContext context, AssemblyName assemblyName)
         {
-            var name = assemblyName.Name!;
-            _forcedLoadedAssemblies.TryGetValue(name, out var outAssembly);
-            return outAssembly;
+            return ResolveFromModuleFolder(assemblyName.Name!);
         }
 #endif
     }

@@ -1,4 +1,4 @@
-﻿// Copyright (c) 2024-2026 RWS Holdings plc and its subsidiaries.
+// Copyright (c) 2024-2026 RWS Holdings plc and its subsidiaries.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -38,9 +38,10 @@ namespace Tridion.TCMRemote.Authentication
         /// <param name="accessManagementUrl">
         /// Access Management base URL obtained via <see cref="TcmCapabilitiesHelper.GetAccessManagementUrl"/>.
         /// </param>
-        public ClientCredentialsAuthService(string clientId, string clientSecret, string accessManagementUrl)
+        /// <param name="ignoreSslErrors">Skip TLS certificate validation, for development and test environments only.</param>
+        public ClientCredentialsAuthService(string clientId, string clientSecret, string accessManagementUrl, bool ignoreSslErrors = false)
         {
-            _tamClient     = new TcmAccessManagementClient(accessManagementUrl);
+            _tamClient     = new TcmAccessManagementClient(accessManagementUrl, ignoreSslErrors);
             _clientId      = clientId;
             _clientSecret  = clientSecret;
         }
@@ -48,5 +49,8 @@ namespace Tridion.TCMRemote.Authentication
         /// <inheritdoc/>
         public Task<string> GetAccessTokenAsync(CancellationToken cancellationToken = default)
             => _tamClient.GetAccessTokenForClientCredentialsAsync(_clientId, _clientSecret, cancellationToken);
+
+        /// <inheritdoc/>
+        public void ClearCachedTokens() => _tamClient.ClearCachedTokens(_clientId);
     }
 }

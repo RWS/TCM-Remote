@@ -37,7 +37,6 @@ namespace Tridion.TCMRemote.Cmdlets.Session
 #else
             WriteVerbose("TCMRemote module on PS7+/NET forces Assembly Redirects for Duende.IdentityModel and Duende.IdentityModel.OidcClient");
 #endif
-            //AppDomainAssemblyResolveHelper.Redirect(); is superseded with AppDomainModuleAssemblyInitializer based on IModuleAssemblyInitializer
         }
 
     }

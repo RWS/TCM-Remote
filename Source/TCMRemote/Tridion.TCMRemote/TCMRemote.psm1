@@ -1,6 +1,6 @@
 #
 # Script module for module 'TCMRemote'
-# Routes to the correct framework binary (net48, net8.0) based on the PowerShell host.
+# Routes to the correct framework binary (net48, net8.0, net10.0) based on the PowerShell host.
 #
 
 # Required for Expand-TCMParameter.ps1 because $global:options might not exist yet
@@ -13,22 +13,25 @@ $PSModuleRoot = $PSModule.ModuleBase
 # ---------------------------------------------------------------------------
 # Binary module selection
 # ---------------------------------------------------------------------------
-#   PSEdition 'Desktop'    => Windows PowerShell 5.1  => net48
-#   PSVersion 7.x          => PowerShell 7.x (.NET 8+) => net8.0
+#   PSEdition 'Desktop'      => Windows PowerShell 5.1        => net48
+#   PSVersion 7.4 .. 7.5     => PowerShell on .NET 8 / .NET 9 => net8.0
+#   PSVersion 7.6 and later  => PowerShell on .NET 10+       => net10.0
 # ---------------------------------------------------------------------------
-$binaryModuleRoot = $PSModuleRoot
-
 if (($PSVersionTable.Keys -contains 'PSEdition') -and ($PSVersionTable.PSEdition -eq 'Desktop'))
 {
-    # Windows PowerShell 5.1 / .NET Framework 4.8
     $binaryModuleRoot = Join-Path -Path $PSModuleRoot -ChildPath 'net48'
+}
+elseif ([System.Environment]::Version.Major -ge 10)
+{
+    # Decided on the hosting runtime rather than the pwsh version, so previews and custom hosts route correctly
+    $binaryModuleRoot = Join-Path -Path $PSModuleRoot -ChildPath 'net10.0'
 }
 else
 {
-    # PowerShell 7.x / .NET 8+ — use net8.0 (runs on .NET 8, 9, and 10)
-    $net8Path = Join-Path -Path $PSModuleRoot -ChildPath 'net8.0'
-    $binaryModuleRoot = if (Test-Path $net8Path) { $net8Path }
-                        else { Join-Path -Path $PSModuleRoot -ChildPath 'net48' }
+    if ($PSVersionTable.PSVersion -lt [Version]'7.4') {
+        Write-Warning ("[TCMRemote] PowerShell [$($PSVersionTable.PSVersion)] is out of support, PowerShell 7.4 or later is required. Continuing with the net8.0 binaries.")
+    }
+    $binaryModuleRoot = Join-Path -Path $PSModuleRoot -ChildPath 'net8.0'
 }
 
 Write-Debug ("[TCMRemote] Loading binary from [$binaryModuleRoot]  " +
@@ -58,6 +61,9 @@ foreach ($import in @($privateCmdlet + $publicCmdlet))
         Write-Error -Message "Failed to import function $($import.FullName): $_"
     }
 }
+
+# MCP server log file path, set by Start-TcmRemoteMcpServer; empty means no logging (initialized for StrictMode)
+$script:logFilePath = $null
 
 Set-StrictMode -Version Latest
 

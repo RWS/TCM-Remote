@@ -24,132 +24,118 @@ using Tridion.TCMRemote.Connection.Exceptions;
 namespace Tridion.TCMRemote.Connection
 {
     /// <summary>
-    /// Lightweight embedded HTTP server bound to a random free port on 127.0.0.1.
-    /// Used as the OAuth2 / OIDC redirect-URI receiver during interactive browser login.
+    /// Lightweight embedded HTTP server bound to a random free port on 127.0.0.1, used as the
+    /// OAuth2 / OIDC redirect-URI receiver during interactive browser login.
     /// </summary>
+    /// <remarks>Port of <c>Tridion.AccessManagement.Client.Desktop.LocalHttpEndpoint</c>.</remarks>
     internal sealed class TcmLocalHttpEndpoint : IDisposable
     {
-        private readonly HttpListener _listener;
-        private HttpListenerContext? _context;
+        private readonly HttpListener _httpListener;
         private bool _disposed;
 
-        /// <summary>Path suffix appended to <see cref="BaseUrl"/> to signal an error callback.</summary>
+        /// <summary>Redirect URI registered with Access Management, e.g. <c>http://127.0.0.1:52301</c> (no trailing slash).</summary>
+        internal string BaseUrl { get; }
+
+        /// <summary>Path Access Management redirects to when it reports an error.</summary>
         internal string ErrorUrlPath { get; set; } = "/error";
 
-        /// <summary>Base URL at which this endpoint is listening, e.g. <c>http://127.0.0.1:52301/</c>.</summary>
-        internal string BaseUrl { get; }
+        internal HttpListenerContext? Context { get; private set; }
 
         internal TcmLocalHttpEndpoint()
         {
-            int port = GetFreePort();
-            BaseUrl = $"http://127.0.0.1:{port}/";
-            _listener = new HttpListener();
-            _listener.Prefixes.Add(BaseUrl);
+            BaseUrl = $"http://127.0.0.1:{GetFreePort()}";
+            _httpListener = new HttpListener();
+            _httpListener.Prefixes.Add($"{BaseUrl}/");
         }
 
-        /// <summary>Starts the HTTP listener.</summary>
-        internal void StartListening()
-        {
-            _listener.Start();
-        }
+        internal void StartListening() => _httpListener.Start();
 
-        /// <summary>
-        /// Synchronously waits for a single inbound HTTP request (the OIDC callback).
-        /// </summary>
-        /// <param name="cancellationToken">Token used to abort the wait.</param>
+        /// <summary>Blocks until the browser calls back, or <paramref name="cancellationToken"/> is cancelled.</summary>
         internal void AwaitHttpRequest(CancellationToken cancellationToken)
         {
-            var contextTask = _listener.GetContextAsync();
+            Task<HttpListenerContext> contextTask = _httpListener.GetContextAsync();
 
-            // Run synchronously — PowerShell cmdlets use .GetAwaiter().GetResult() throughout
-            var completedIndex = Task.WaitAny(
-                new Task[] { contextTask },
-                (int)TimeSpan.FromMinutes(2).TotalMilliseconds,
-                cancellationToken);
+            while (!contextTask.IsCompleted)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                contextTask.Wait(100);
+            }
 
-            if (completedIndex < 0)
-                throw new TcmClientException("Interactive authentication timed out after 2 minutes.");
+            if (contextTask.IsCanceled)
+                throw new TaskCanceledException();
+            if (contextTask.IsFaulted)
+                throw new TcmClientException("Failed to receive the authentication callback.", contextTask.Exception!.GetBaseException());
 
-            _context = contextTask.GetAwaiter().GetResult();
+            Context = contextTask.Result;
+
+            var request = Context.Request;
+            if (request?.RawUrl != null && request.RawUrl.StartsWith(ErrorUrlPath, StringComparison.OrdinalIgnoreCase))
+                HandleErrorNotification(request.QueryString["msg"]);
         }
 
-        /// <summary>
-        /// Signals an error to the browser.
-        /// </summary>
-        internal void HandleErrorNotification(string errorMessage)
+        internal void HandleErrorNotification(string? errorMessage)
         {
-            if (_context == null) return;
-            WriteHtmlResponse(_context.Response, $"<h2>Authentication Error</h2><p>{WebUtility.HtmlEncode(errorMessage)}</p>");
+            WriteHttpResponseAsync("text/plain", "Error received.", CancellationToken.None).GetAwaiter().GetResult();
+
+            var exceptionMessage = "Error reported by Tridion Access Management";
+            if (!string.IsNullOrEmpty(errorMessage))
+                exceptionMessage += $": {errorMessage}";
+            throw new TcmClientException(exceptionMessage);
         }
 
-        /// <summary>
-        /// Returns the full request URL (including query string) so that
-        /// <c>OidcClient.ProcessResponseAsync</c> can parse the authorization code.
-        /// </summary>
-        internal string GetRequestData()
+        /// <summary>Returns the callback parameters: the query string for GET, the body for form_post.</summary>
+        internal string? GetRequestData()
         {
-            if (_context == null)
-                throw new TcmClientException("No HTTP request has been received yet.");
+            var request = Context?.Request;
+            if (request == null)
+                return null;
 
-            return _context.Request.Url?.ToString() ?? string.Empty;
+            if (!request.HasEntityBody)
+                return request.Url?.Query.Length > 1 ? request.Url.Query.Substring(1) : string.Empty;
+
+            using var bodyReader = new StreamReader(request.InputStream, request.ContentEncoding);
+            return bodyReader.ReadToEnd();
         }
 
-        /// <summary>Sends an HTTP redirect response to the browser.</summary>
-        internal async Task SendHttpRedirectAsync(string redirectUrl, CancellationToken cancellationToken)
-        {
-            if (_context == null) return;
-
-            var response = _context.Response;
-            response.StatusCode = 302;
-            response.RedirectLocation = redirectUrl;
-            response.ContentLength64 = 0;
-            await response.OutputStream.FlushAsync(cancellationToken).ConfigureAwait(false);
-            response.Close();
-        }
-
-        /// <summary>Sends a plain HTML success page and closes the response.</summary>
         internal async Task WriteHttpResponseAsync(string contentType, string responseBody, CancellationToken cancellationToken)
         {
-            if (_context == null) return;
+            if (Context == null) return;
 
             var buffer = Encoding.UTF8.GetBytes(responseBody);
-            var response = _context.Response;
-            response.ContentType = contentType;
+            var response = Context.Response;
             response.ContentLength64 = buffer.Length;
-            await response.OutputStream.WriteAsync(buffer, 0, buffer.Length, cancellationToken).ConfigureAwait(false);
-            response.Close();
+            response.ContentType = contentType;
+            using var bodyStream = response.OutputStream;
+            await bodyStream.WriteAsync(buffer, 0, buffer.Length, cancellationToken).ConfigureAwait(false);
+        }
+
+        internal Task SendHttpRedirectAsync(string redirectUrl, CancellationToken cancellationToken)
+        {
+            var encodedUrl = WebUtility.HtmlEncode(redirectUrl);
+            var responseBody = $"<html><head><meta http-equiv='refresh' content='0;url={encodedUrl}'></head><body>Authentication completed, you can close this window and return to PowerShell. <a href='{encodedUrl}'>Continue</a></body></html>";
+            return WriteHttpResponseAsync("text/html; charset=utf-8", responseBody, cancellationToken);
         }
 
         public void Dispose()
         {
             if (_disposed) return;
             _disposed = true;
-
-            try { _listener.Stop(); } catch { /* best-effort */ }
-            try { _listener.Close(); } catch { /* best-effort */ }
-        }
-
-        // ------------------------------------------------------------------ helpers
-
-        private static void WriteHtmlResponse(HttpListenerResponse response, string body)
-        {
-            var html = $"<html><body>{body}</body></html>";
-            var buffer = Encoding.UTF8.GetBytes(html);
-            response.ContentType = "text/html; charset=utf-8";
-            response.ContentLength64 = buffer.Length;
-            try
-            {
-                response.OutputStream.Write(buffer, 0, buffer.Length);
-                response.Close();
-            }
-            catch { /* best-effort */ }
+            try { _httpListener.Stop(); } catch { /* best-effort */ }
+            try { _httpListener.Close(); } catch { /* best-effort */ }
         }
 
         private static int GetFreePort()
         {
-            using var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
-            socket.Bind(new IPEndPoint(IPAddress.Loopback, 0));
-            return ((IPEndPoint)socket.LocalEndPoint!).Port;
+            var tcpListener = new TcpListener(IPAddress.Loopback, 0);
+            tcpListener.Start();
+            try
+            {
+                return ((IPEndPoint)tcpListener.LocalEndpoint).Port;
+            }
+            finally
+            {
+                tcpListener.Stop();
+            }
         }
     }
 }
