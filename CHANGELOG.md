@@ -59,7 +59,8 @@ First public release.
 - `Publish-TcmItem` / `Unpublish-TcmItem`:
   - accept several items and targets (ids or purposes);
   - send pipeline input as one request;
-  - take `-Priority`, and `Publish-TcmItem` also takes `-DeployAt`.
+  - take `-Priority`, and `Publish-TcmItem` also takes `-DeployAt`;
+  - `Publish-TcmItem` works without `-DeployAt`. Before, it failed with `Cannot write a null value for property 'PublishInstruction'`.
 - `Get-TcmPublications -Title -PublicationType`, `Get-TcmPublicationTarget -Title` and `Get-TcmPublishTransaction -TransactionId` are new.
 - `New-TcmUser -MemberOf`, `New-TcmGroup -MemberOf -Scope` and `New-TcmPublication -ParentPublicationId` are new.
 - Item, user and transaction id parameters accept pipeline input through an `Id` property.
