@@ -1,15 +1,18 @@
 name: Continuous Integration
 
-# Two-job design, aligned with ISHRemote:
-#   build  — fast lane: Release build + lint + serverless Pester (MCP). No secrets.
-#            Triggers on every push/PR to any branch. Uploads the compiled module as an artifact.
-#   live   — live integration tests against a real Tridion Sites server. Needs secrets.
-#            Runs only after build succeeds and only for develop-targeting pushes/PRs.
-#            Publishes to the PowerShell Gallery when the commit message holds
-#            [PublishToPSGalleryAsPreview] or [PublishToPSGalleryAsRelease].
+# Jobs, aligned with ISHRemote:
+#   build          — fast lane: Release build + lint + serverless Pester (MCP). No secrets.
+#                    Triggers on every push/PR to any branch. Uploads the compiled module as an artifact.
+#   cross-platform — imports the module and runs the serverless Pester tests on Linux and macOS.
+#   live           — live integration tests against a real Tridion Sites server, for develop-targeting
+#                    pushes/PRs. Skips the tests when the TCM_* secrets are not set.
+#   publish        — publishes to the PowerShell Gallery when a commit on develop holds
+#                    [PublishToPSGalleryAsPreview] or [PublishToPSGalleryAsRelease], then tags it.
+#                    Runs in the 'psgallery' environment, so its required reviewers approve each publish.
 #
-# Repository secrets used by the live job:
-#   TCM_BASE_URL, TCM_CLIENT_ID, TCM_CLIENT_SECRET, optional TCM_ACCESS_MANAGEMENT_URL, NUGET_API_KEY
+# Repository secrets:
+#   live:    TCM_BASE_URL, TCM_CLIENT_ID, TCM_CLIENT_SECRET, optional TCM_ACCESS_MANAGEMENT_URL
+#   publish: NUGET_API_KEY (a repository or psgallery environment secret)
 
 on:
   push:
@@ -26,7 +29,7 @@ on:
       - '.github/workflows/**'
   workflow_dispatch:
 
-# Least-privilege default; only the live job elevates to contents: write, to tag the published version.
+# Least-privilege default; only the publish job elevates to contents: write, to tag the published version.
 permissions:
   contents: read
 
@@ -182,12 +185,10 @@ jobs:
   # Live integration tests and PowerShell Gallery publishing
   # ---------------------------------------------------------------------------
   live:
-    name: Live integration tests and publish
+    name: Live integration tests
     runs-on: windows-latest
     needs: [build, cross-platform] # never publish a package that fails on Linux or macOS
     if: (github.event_name == 'push' && github.ref == 'refs/heads/develop') || (github.event_name == 'pull_request' && github.base_ref == 'develop' && github.event.pull_request.head.repo.full_name == github.repository)
-    permissions:
-      contents: write # only to create the git tag after a successful PSGallery publish
     concurrency:
       group: run-tests-on-tcmbaseurl
       cancel-in-progress: false
@@ -258,11 +259,31 @@ jobs:
         $config.Run.Exit = $true
         Invoke-Pester -Configuration $config
 
+  # ---------------------------------------------------------------------------
+  publish:
+    name: Publish to PowerShell Gallery
+    runs-on: windows-latest
+    needs: [live] # only after the live job, and so build and cross-platform, succeeded
+    if: github.event_name == 'push' && github.ref == 'refs/heads/develop' && (contains(github.event.head_commit.message, '[PublishToPSGalleryAsPreview]') || contains(github.event.head_commit.message, '[PublishToPSGalleryAsRelease]'))
+    # Required reviewers on the psgallery environment approve every publish before it starts.
+    environment: psgallery
+    permissions:
+      contents: write # only to create the git tag after a successful PSGallery publish
+    concurrency:
+      group: publish-to-psgallery
+      cancel-in-progress: false
+
+    steps:
+    - name: Download TCMRemote module artifact
+      uses: actions/download-artifact@v4
+      with:
+        name: TCMRemote-MainCI-Module
+        path: Source/TCMRemote/Tridion.TCMRemote/bin/Release/TCMRemote/
     - name: "Publish to PowerShell Gallery if the commit on develop holds [PublishToPSGalleryAsPreview]"
       id: publishtopsgalleryaspreview
       env:
         NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}
-      if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/develop' && contains(github.event.head_commit.message, '[PublishToPSGalleryAsPreview]') }}
+      if: ${{ success() && contains(github.event.head_commit.message, '[PublishToPSGalleryAsPreview]') }}
       shell: pwsh
       run: |
         $packageRootFolderPath = "Source/TCMRemote/Tridion.TCMRemote/bin/Release/TCMRemote/"
@@ -284,7 +305,7 @@ jobs:
       id: publishtopsgalleryasrelease
       env:
         NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}
-      if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/develop' && contains(github.event.head_commit.message, '[PublishToPSGalleryAsRelease]') }}
+      if: ${{ success() && contains(github.event.head_commit.message, '[PublishToPSGalleryAsRelease]') }}
       shell: pwsh
       run: |
         $packageRootFolderPath = "Source/TCMRemote/Tridion.TCMRemote/bin/Release/TCMRemote/"
