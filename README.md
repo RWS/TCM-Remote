@@ -4,7 +4,7 @@
 
 TCMRemote is a binary PowerShell module on top of the Tridion Sites Content Manager **CoreService REST API v3.0**, authenticated by **Tridion Access Management**. It follows the architecture of [ISHRemote](https://github.com/RWS/ISHRemote), its Tridion Docs counterpart, and includes a **Model Context Protocol (MCP) server** so AI assistants can work with your Content Manager through the same cmdlets.
 
-- Tridion Sites 10.x, API generated from the Tridion Sites 10.1.4 OpenAPI specification
+- Tridion Sites 10.1 and later (10.1.4 recommended), API generated from the Tridion Sites 10.1.4 OpenAPI specification; Tridion Sites 10.0 is not supported
 - Windows PowerShell 5.1 and PowerShell 7.4+ on Windows, Linux and macOS
 - Interactive browser login (OIDC + PKCE) or unattended Client Credentials
 - 85 cmdlets: content creation (components and pages from JSON), items, BluePrinting, versioning, publishing, translation, workflow, taxonomy, users, groups and more
@@ -45,6 +45,14 @@ Drop `-Prerelease` / `-AllowPrerelease` once a stable version is released.
 Import-Module TCMRemote
 Get-Command -Module TCMRemote, Tridion.TCMRemote
 ```
+
+### Supported Tridion Sites versions
+
+| Tridion Sites | Support |
+|---|---|
+| 10.1.4 | Full. The API client is generated from its OpenAPI specification. |
+| 10.1.x before 10.1.4 | Supported, except features that need endpoints added in 10.1.4, such as paging with `-PageIndex` / `-PageSize`. The cmdlet help marks these features "Tridion Sites 10.1.4+". |
+| 10.0 and earlier | Not supported. The REST API of 10.0 lacks endpoints the module relies on, such as search. Use the [legacy WCF module](https://github.com/pkjaer/tridion-powershell-modules) there. |
 
 ### Which binary is loaded
 
@@ -243,7 +251,7 @@ Options:
 
 ## Authentication
 
-TCMRemote authenticates through **Tridion Access Management**, the OIDC / OAuth2 server of Tridion Sites 10+. The implementation follows the Access Management R&D desktop client.
+TCMRemote authenticates through **Tridion Access Management**, the OIDC / OAuth2 server of Tridion Sites. The implementation follows the Access Management R&D desktop client.
 
 ### Browser flow (default)
 
@@ -327,6 +335,17 @@ Tests use [Pester 5](https://pester.dev/).
 |---|---|
 | `[PublishToPSGalleryAsPreview]` | Publishes `1.0.0-previewNNN`, where NNN is the CI run number |
 | `[PublishToPSGalleryAsRelease]` | Publishes `1.0.0` |
+
+When the Content Manager is not reachable from GitHub-hosted runners, for example because its endpoints are IP-allowlisted, leave the `TCM_*` secrets unset. The live job then skips the live tests with a warning and still publishes. Run the live tests locally before you push a publish commit:
+
+```powershell
+$env:TCM_BASE_URL = 'https://<your-cm>'; $env:TCM_CLIENT_ID = '<client id>'; $env:TCM_CLIENT_SECRET = '<client secret>'
+dotnet build Source/TCMRemote/TCMRemote.sln
+Invoke-Pester -Path Source/TCMRemote/Tridion.TCMRemote/Cmdlets, Source/TCMRemote/Tridion.TCMRemote/Scripts/Public -Output Detailed  # PowerShell 7
+powershell.exe -NoProfile -Command "Import-Module Pester -MinimumVersion 5.0; Invoke-Pester -Path Source/TCMRemote/Tridion.TCMRemote/Cmdlets -Output Detailed"  # Windows PowerShell 5.1, which ships Pester 3.4
+```
+
+To run the live tests in CI against a private Content Manager, use a self-hosted runner that can reach it, or GitHub larger runners with static IP addresses. Allowlisting the IP ranges of GitHub-hosted runners is not recommended: they span much of Azure and change often.
 
 A successful publish creates the git tag `v<version>`. Repository secret `NUGET_API_KEY` must hold a PowerShell Gallery API key scoped to `TCMRemote`. The version is set in `Source/TCMRemote/Directory.Build.props`.
 

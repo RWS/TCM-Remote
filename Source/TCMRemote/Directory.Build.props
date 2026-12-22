@@ -44,7 +44,7 @@
     <Prerelease Condition="'$(TCMGITHUB_RUN_NUMBER)' != ''">preview$([System.String]::Format('{0:D3}', $([System.UInt16]::Parse($(TCMGITHUB_RUN_NUMBER)))))</Prerelease>
     <ModuleName>$(ProductName)</ModuleName>
     <ModuleTitle>Tridion Sites Content Manager $(ProductName)</ModuleTitle>
-    <ModuleDescription>Business automation module on top of Tridion Sites Content Manager (Tridion Sites 10+) over the CoreService REST API v3.0, authenticated by Tridion Access Management. Includes a client-side MCP server so AI assistants can use the cmdlets as tools.</ModuleDescription>
+    <ModuleDescription>Business automation module on top of Tridion Sites Content Manager (Tridion Sites 10.1 and later) over the CoreService REST API v3.0, authenticated by Tridion Access Management. Includes a client-side MCP server so AI assistants can use the cmdlets as tools.</ModuleDescription>
     <ModuleTags>'Tridion','TridionSites','Sites','TCM','ContentManager','CMS','RWS','REST','MCP','PSEdition_Desktop','PSEdition_Core','Windows','Linux','MacOS'</ModuleTags>
     <ModuleCompany>RWS Holdings plc including its subsidiaries and affiliated companies</ModuleCompany>
     <ModuleProduct>Tridion Sites Content Manager $(ProductName)</ModuleProduct>
