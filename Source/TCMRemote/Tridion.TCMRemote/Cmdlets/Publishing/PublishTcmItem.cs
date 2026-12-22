@@ -94,7 +94,8 @@ namespace Tridion.TCMRemote.Cmdlets.Publishing
                         Ids = _itemIds.ToList(),
                         TargetIdsOrPurposes = PublishTargetId.ToList(),
                         Priority = Priority ?? (Republish.IsPresent ? PublishPriority.High : (PublishPriority?)null),
-                        PublishInstruction = DeployAt.HasValue ? new PublishInstruction { DeployAt = DeployAt } : null
+                        // PublishInstruction is required by the API; DeployAt is optional inside it
+                        PublishInstruction = new PublishInstruction { DeployAt = DeployAt }
                     };
                     WriteVerbose($"Publishing [{_itemIds.Count}] item(s) to [{targets}]");
                     InvokeApi(api => api.PublishAsync(request), "PublishTcmItemFailed", _itemIds, enumerateCollection: false);
