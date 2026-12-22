@@ -111,6 +111,16 @@ Get-TcmActivityInstance | Complete-TcmActivity -Message "Approved"
 
 # Search with paging
 Find-TcmItem -Query "campaign" -PageIndex 0 -PageSize 50
+
+# Create a news article with metadata, then its page from a prototype page in the child publication
+Get-TcmSchemaField -ItemId "tcm:4-109-8"     # field names, types and a template to fill in
+$news = New-TcmComponent -FolderId "tcm:4-56-2" -SchemaId "tcm:4-109-8" -Title "We launched" `
+    -Content @{ headline = "We launched"; articleBody = @(@{ subheading = "Intro"; content = "<p>Big <b>news</b>.</p>" }) } `
+    -Metadata @{ standardMeta = @{ introText = "Launch announcement" } }
+New-TcmPage -StructureGroupId "tcm:5-70-4" -Title "We launched" -PrototypePageId "tcm:5-242-64" -ComponentId $news.Id -ReplaceExisting
+
+# Find components by field value
+Find-TcmItem -SchemaId "tcm:4-109-8" -FieldName headline -FieldValue "launch*" -ContainerId "tcm:0-4-1"
 ```
 
 Every cmdlet has help with examples: `Get-Help New-TcmTranslationJob -Examples`.
@@ -123,6 +133,7 @@ Every cmdlet has help with examples: `Get-Help New-TcmTranslationJob -Examples`.
 |---|---|
 | **Session** | `New-TcmSession`, `Get-TcmSession`, `Test-TcmSession`, `Remove-TcmSession`, `Get-TcmApiClient` |
 | **System** | `Get-TcmSystemInfo` (`-Health`, `-Capabilities`) |
+| **Content** | `Get-TcmSchemaField`, `New-TcmComponent`, `Get-TcmItemField`, `Set-TcmItemField`, `New-TcmPage`, `Get-TcmPageContent`, `Set-TcmPageContent` |
 | **Items** | `Get-TcmItem`, `New-TcmItem`, `Set-TcmItem`, `Remove-TcmItem`, `Test-TcmItem`, `Copy-TcmItem`, `Move-TcmItem`, `Find-TcmItem`, `Get-TcmDefaultModel`, `Get-TcmItemsInContainer` |
 | **Relationships** | `Get-TcmItemUses`, `Get-TcmItemUsedBy`, `Get-TcmDependencyGraph` |
 | **Versioning** | `Invoke-TcmCheckOut`, `Invoke-TcmCheckIn`, `Undo-TcmCheckOut`, `Get-TcmItemHistory`, `Restore-TcmItemVersion`, `Get-TcmLockedItem` |

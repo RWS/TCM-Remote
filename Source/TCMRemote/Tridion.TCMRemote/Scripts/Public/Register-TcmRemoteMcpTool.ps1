@@ -5,7 +5,7 @@ Builds the MCP tools/list JSON array describing TCMRemote cmdlets as MCP tools.
 Every cmdlet becomes an MCP tool with the same name. The tool description comes from the cmdlet help.
 - FunctionNameFullLoad: description is extended with the parameter set syntax and examples, and every
   parameter is described in the inputSchema. Costs more tokens, gives the model the most guidance.
-- FunctionNamePartialLoad: description only, with an open inputSchema. The model can ask Get-Help for details.
+- FunctionNamePartialLoad: description and parameter names, types and first help sentence. The model can ask Get-Help for details.
 Parameters that cannot be expressed in JSON (like -TcmSession or IdentifiableObject input) are left out,
 common parameters and -WhatIf/-Confirm too.
 .PARAMETER FunctionNameFullLoad
@@ -90,32 +90,38 @@ function Register-TcmRemoteMcpTool {
             if ($examples) {
                 $description += "`n`nExamples:`n$examples"
             }
-
-            $parameters = $commandInfo.ParameterSets.Parameters |
-                Where-Object { $excludedParameters -notcontains $_.Name } |
-                Sort-Object -Property Name -Unique
-            foreach ($parameter in $parameters) {
-                $propertySchema = ConvertTo-TcmRemoteMcpJsonSchemaType -Type $parameter.ParameterType
-                if ($null -eq $propertySchema) { continue } # not expressible in JSON, e.g. IdentifiableObject
-
-                $parameterHelp = $null
-                try {
-                    $parameterHelpObject = if ($commandInfo -is [System.Management.Automation.CmdletInfo]) {
-                        Get-Help -Name $commandInfo.Name -Parameter $parameter.Name -Category Cmdlet -ErrorAction Stop
-                    } else {
-                        Get-Help -Name $commandInfo.Name -Parameter $parameter.Name -ErrorAction Stop
-                    }
-                    $parameterHelp = ConvertTo-TcmRemoteMcpHelpText -HelpText $parameterHelpObject.Description
-                }
-                catch {
-                    Write-TcmRemoteLog -LogEntry @{ Level = 'Verbose'; Message = "No help for parameter [$($parameter.Name)] of [$($commandInfo.Name)]" }
-                }
-                $propertySchema['description'] = if ($parameterHelp) { $parameterHelp } else { 'No description available.' }
-                $inputSchema.properties[$parameter.Name] = $propertySchema
-                # Mandatory differs per parameter set, so 'required' stays empty; the syntax above tells the model.
-            }
         }
 
+        # Every tool publishes its parameters, so the model can call partial-load tools without Get-Help first.
+        $parameterHelpByName = @{}
+        $parameterHelpObjects = @()
+        if ($help.PSObject.Properties['parameters'] -and $help.parameters -and $help.parameters.PSObject.Properties['parameter']) {
+            $parameterHelpObjects = @($help.parameters.parameter)
+        }
+        foreach ($parameterHelpObject in $parameterHelpObjects) {
+            if ($null -eq $parameterHelpObject -or -not $parameterHelpObject.PSObject.Properties['name']) { continue }
+            $parameterDescription = if ($parameterHelpObject.PSObject.Properties['Description']) { $parameterHelpObject.Description } else { $null }
+            $parameterHelpByName[[string]$parameterHelpObject.name] = ConvertTo-TcmRemoteMcpHelpText -HelpText $parameterDescription
+        }
+        $parameters = $commandInfo.ParameterSets.Parameters |
+            Where-Object { $excludedParameters -notcontains $_.Name } |
+            Sort-Object -Property Name -Unique
+        foreach ($parameter in $parameters) {
+            $propertySchema = ConvertTo-TcmRemoteMcpJsonSchemaType -Type $parameter.ParameterType
+            if ($null -eq $propertySchema) { continue } # not expressible in JSON, e.g. IdentifiableObject
+
+            $parameterHelp = $parameterHelpByName[$parameter.Name]
+            if (-not $parameterHelp) { $parameterHelp = 'No description available.' }
+            elseif (-not $fullLoad) {
+                # partial load: first sentence only, to keep tools/list small
+                $sentenceEnd = $parameterHelp.IndexOf('. ')
+                if ($sentenceEnd -gt 0) { $parameterHelp = $parameterHelp.Substring(0, $sentenceEnd + 1) }
+            }
+            if ($propertySchema['type'] -eq 'object') { $parameterHelp += ' Pass a JSON object.' }
+            $propertySchema['description'] = $parameterHelp
+            $inputSchema.properties[$parameter.Name] = $propertySchema
+            # Mandatory differs per parameter set, so 'required' stays empty; the syntax tells the model.
+        }
         $results[$commandInfo.Name] = [ordered]@{
             name        = $commandInfo.Name
             description = $description
@@ -173,6 +179,7 @@ function ConvertTo-TcmRemoteMcpJsonSchemaType {
         { $_ -in 'System.DateTime', 'System.DateTimeOffset' } { return [ordered]@{ type = 'string'; format = 'date-time' } }
         'System.Uri'                                      { return [ordered]@{ type = 'string'; format = 'uri' } }
         'System.Guid'                                     { return [ordered]@{ type = 'string'; format = 'uuid' } }
+        { $_ -in 'System.Object', 'System.Management.Automation.PSObject', 'System.Collections.Hashtable', 'System.Collections.IDictionary' } { return [ordered]@{ type = 'object' } }
     }
     return $null
 }

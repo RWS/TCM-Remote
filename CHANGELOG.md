@@ -27,6 +27,9 @@ First public release.
 
 - A session created by `New-TcmSession` is also stored globally, aligned with ISHRemote. Before this change, a session created through the MCP server, or inside any function or script module, was gone on the next call.
 - `Start-TcmRemoteMcpServer` exposes every cmdlet as a Model Context Protocol tool over stdio, for VS Code, Claude Code, Claude Desktop and other MCP clients. Includes server instructions with Tridion Sites concepts and tool annotations that mark read-only and destructive tools.
+- Every tool publishes its parameters in its input schema, not only the full-load tools. `-Content` and `-Metadata` are JSON objects.
+- A single result (an item, a schema field list, page content) is returned as JSON with every property instead of a table. Several results stay a table. Output is cut off at 100,000 characters.
+- The content creation tools `Get-TcmSchemaField`, `New-TcmComponent`, `Set-TcmItemField`, `New-TcmPage` and `Find-TcmItem` are fully described by default, and the instructions describe the steps to create a component and its page.
 
 ### New cmdlets
 
@@ -39,11 +42,17 @@ First public release.
 - Taxonomy: `Get-TcmCategory`, `Get-TcmKeyword`, `Get-TcmClassifiedItem`, `Set-TcmItemClassification`
 - Application data: `Get-TcmApplicationData`, `Set-TcmApplicationData`, `Remove-TcmApplicationData`
 - System: `Get-TcmSystemInfo`
+- Content, after the Tridion Sites Content Manager MCP server and using only the REST API:
+  - `Get-TcmSchemaField` describes the content and metadata fields of a schema, with a template to fill in.
+  - `New-TcmComponent` creates a component with content and metadata from JSON, a hashtable or a PSCustomObject. Values are converted per field type: rich text from plain text or HTML, keywords by title, multimedia links by URI or uploaded from a URL or file, embedded fields as nested objects.
+  - `Get-TcmItemField` and `Set-TcmItemField` read and merge field values.
+  - `New-TcmPage` creates a page from a prototype page or a page template. It places components following the region schema constraints, and can replace a prototype's placeholder component.
+  - `Set-TcmPageContent` and `Get-TcmPageContent` change and show the component presentations per region.
 
 ### Changed cmdlets (parity with the legacy WCF module)
 
 - `New-TcmItem -ItemType -Title -ContainerId` creates an item from the server's default model.
-- `Find-TcmItem` is rebuilt with `-ContainerId`, `-ItemType`, and paging through `-PageIndex` / `-PageSize`.
+- `Find-TcmItem` is rebuilt with `-ContainerId`, `-ItemType`, and paging through `-PageIndex` / `-PageSize`. `-SchemaId`, `-FieldName`, `-FieldValue`, `-ModifiedInLastDays` and `-UsedKeywordId` use the advanced search. `-Query` is now optional.
 - `Publish-TcmItem` / `Unpublish-TcmItem`:
   - accept several items and targets (ids or purposes);
   - send pipeline input as one request;

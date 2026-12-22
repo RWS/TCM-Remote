@@ -18,7 +18,7 @@ The session is stored implicitly and reused by every other tool. Never pass `-Tc
 # Rules
 
 1. TCMRemote cmdlets follow the naming convention verb-`Tcm`noun, like `Get-TcmItem`. Do not invent cmdlets or parameters. Verify parameters in the tool description or by calling `Get-Help -Name <cmdlet> -Detailed`. Do not ask the user for permission to call `Get-Help`.
-2. Do not pass JSON or hashtables as parameter values. Parameters take plain strings, numbers, booleans or arrays of those.
+2. Parameters take plain strings, numbers, booleans or arrays of those. Only the field value parameters `-Content` and `-Metadata` (of `New-TcmComponent` and `Set-TcmItemField`) take a JSON object.
 3. Items are identified by TCM URIs: `tcm:<publicationId>-<itemId>[-<itemType>][-v<version>]`.
    - `tcm:0-5-1` is publication 5. Publications always have publication id `0` and item type `1`.
    - `tcm:5-123` is component 123 in publication 5 (item type 16 is implicit).
@@ -28,7 +28,7 @@ The session is stored implicitly and reused by every other tool. Never pass `-Tc
 5. Read tools (`Get`, `Find`, `Test`) are safe to call. Write tools change the shared content repository for every user. `Remove-*`, `Unpublish-TcmItem`, `Invoke-TcmUnlocalize`, `Undo-TcmCheckOut`, `Restore-TcmItemVersion -DeleteNewerVersions` and `Stop-TcmProcess` lose data or work; state clearly what will happen and get the user's confirmation first.
 6. `Find-TcmItem` and `Get-TcmLockedItem -ForAllUsers` can return very large result sets. Use `-ResultLimit`, `-ContainerId` and `-ItemType`, or page with `-PageIndex` and `-PageSize` (Tridion Sites 10.1.4+).
 7. `Get-TcmCurrentUser` is the cheap `whoami` check. If it fails with an authentication error, call `New-TcmSession` again.
-8. Results come back as formatted text. If a tool answers with `ERROR:`, read the server message; HTTP 404 means the TCM URI does not exist or is not visible to the user, HTTP 403 means missing rights.
+8. A single result comes back as JSON with all properties, several results as a table. If a tool answers with `ERROR:`, read the server message; HTTP 404 means the TCM URI does not exist or is not visible to the user, HTTP 403 means missing rights.
 
 
 # Concepts
@@ -47,9 +47,24 @@ Publications form a hierarchy (the BluePrint). Items created in a parent publica
 Components, pages, schemas and templates are versioned. `Invoke-TcmCheckOut`, `Set-TcmItem`, `Invoke-TcmCheckIn` is the edit cycle; `Undo-TcmCheckOut` discards. `Get-TcmItemHistory` lists versions; `Restore-TcmItemVersion -ItemId tcm:5-123-v3` rolls back. `Get-TcmLockedItem` lists checked-out and locked items.
 
 
-## Creating items
+## Creating content: components and pages
 
-Call `Get-TcmDefaultModel -ModelType <type> -ContainerId <folder or structure group>` to get a new item with server defaults, set its properties, then `New-TcmItem`. Upload images and documents with `New-TcmMultimediaComponent`.
+Use these steps, for example for a news article:
+1. Find the folder and the schema. Content usually lives in a lower content publication (for example "200 Example Content") and pages in a website publication below it (for example "400 Example Site"). Use `Get-TcmPublications`, `Get-TcmItemsInContainer -ContainerId <folder>` and `Find-TcmItem`. Looking at an existing component of the same kind with `Get-TcmItemField -ItemId` shows its schema, folder and how its fields are filled.
+2. `Get-TcmSchemaField -ItemId <schema>` returns every content and metadata field: name, type, required, multi-value, allowed values, and a `ContentTemplate` / `MetadataTemplate` to fill in.
+3. `New-TcmComponent -FolderId <folder> -SchemaId <schema> -Title <unique title> -Content <JSON> -Metadata <JSON>` creates the component in one call. Field values by type:
+   - Text: a string. Rich text (Xhtml): plain text (blank lines make paragraphs) or HTML markup such as `<p>..</p><ul>..</ul>`.
+   - Number: a number. Date: `yyyy-MM-ddTHH:mm:ss`.
+   - Keyword: the keyword title or its TCM URI.
+   - Component link: a TCM URI. Multimedia link: a TCM URI, or an http(s) image URL, which is uploaded as a new multimedia component.
+   - Embedded schema: a nested object; multi-value fields take an array.
+   Read the warnings: unknown field names are reported, not stored.
+4. `New-TcmPage -StructureGroupId <sg> -Title <title> -PrototypePageId <existing page of the same kind> -ComponentId <component> -ReplaceExisting` copies the prototype page (template, regions, header and footer) and puts the component in place of the prototype's example component of the same schema. The component may be in a parent publication; it is used in the page's publication automatically. Without a prototype, give `-PageTemplateId` and optionally `-RegionName`. `Get-TcmPageContent -PageId` shows the regions and component presentations of a page, which helps to choose a prototype and region.
+5. `Publish-TcmItem` publishes the page when the user asks for it.
+
+Change existing content with `Set-TcmItemField -ItemId -Content <only the fields to change>` (title with `-Title`, page file name with `-FileName`) and `Set-TcmPageContent -PageId -AddComponentId -RemoveComponentId [-RegionName]`. `Find-TcmItem -SchemaId <schema> -FieldName <field> -FieldValue <text>` finds components by field value.
+
+For other item types, call `Get-TcmDefaultModel -ModelType <type> -ContainerId <folder or structure group>` to get a new item with server defaults, or use `New-TcmItem -ItemType <type> -Title -ContainerId`. Upload images and documents with `New-TcmMultimediaComponent`.
 
 
 ## Publishing

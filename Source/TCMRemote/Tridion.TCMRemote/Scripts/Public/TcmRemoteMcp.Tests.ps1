@@ -53,6 +53,39 @@ Describe "TCMRemote MCP server" -Tags "Serverless", "MCP" -Skip:($PSVersionTable
             $get = $tools | Where-Object name -eq 'Get-TcmItem'
             $get.annotations.readOnlyHint | Should -BeTrue
         }
+        It "Partial load still describes the parameters" {
+            $get = $tools | Where-Object name -eq 'Get-TcmItem'
+            $get.inputSchema.properties.ItemId.type | Should -Be 'string'
+            $get.inputSchema.properties.ItemId.description | Should -Not -BeNullOrEmpty
+            $get.inputSchema.properties.PSObject.Properties.Name | Should -Not -Contain 'TcmSession'
+        }
+        It "Maps field value parameters to a JSON object" {
+            $contentTools = Register-TcmRemoteMcpTool -FunctionNameFullLoad @('New-TcmComponent') -FunctionNamePartialLoad @('Set-TcmItemField') -WarningAction SilentlyContinue | ConvertFrom-Json
+            foreach ($tool in $contentTools) {
+                $tool.inputSchema.properties.Content.type | Should -Be 'object'
+                $tool.inputSchema.properties.Metadata.type | Should -Be 'object'
+            }
+        }
+    }
+
+    Context "ConvertTo-TcmRemoteMcpOutputText" {
+        It "Renders one Tridion item as JSON with its type discriminator" {
+            $component = [Tridion.TCMRemote.OpenApiTCM30.Component]@{ Id = 'tcm:4-1'; Title = 'News' }
+            $json = & (Get-Module TCMRemote) { param($o) ConvertTo-TcmRemoteMcpOutputText -OutputObject @($o) } $component | ConvertFrom-Json
+            $json.'$type' | Should -Be 'Component'
+            $json.Title | Should -Be 'News'
+        }
+        It "Renders one PSCustomObject as JSON with nested values" {
+            $object = [pscustomobject]@{ Name = 'headline'; Fields = @([pscustomobject]@{ Name = 'content'; Type = 'Xhtml' }) }
+            $json = & (Get-Module TCMRemote) { param($o) ConvertTo-TcmRemoteMcpOutputText -OutputObject @($o) } $object | ConvertFrom-Json
+            $json.Fields[0].Type | Should -Be 'Xhtml'
+        }
+        It "Keeps help and several objects as text, and cuts off long output" {
+            $text = & (Get-Module TCMRemote) { ConvertTo-TcmRemoteMcpOutputText -OutputObject @(Get-Help New-TcmComponent) }
+            $text | Should -Match 'SYNOPSIS'
+            $long = & (Get-Module TCMRemote) { ConvertTo-TcmRemoteMcpOutputText -OutputObject @('a' * 200) -MaxLength 100 }
+            $long | Should -Match 'cut off at 100'
+        }
     }
 
     Context "Register-TcmRemoteMcpInstructions" {

@@ -13,7 +13,8 @@ Cmdlet names to register with description only (partial load). Defaults to every
 Get-TcmApiClient, which returns a .NET object that cannot travel over MCP.
 .PARAMETER CmdletsToRegisterFullLoad
 Cmdlet names to register with full help: syntax, examples and parameter schema. Defaults to
-Get-Help and New-TcmSession, so the model can always discover the rest itself.
+Get-Help, New-TcmSession and the content creation cmdlets (Get-TcmSchemaField, New-TcmComponent,
+Set-TcmItemField, New-TcmPage, Find-TcmItem), so the model can always discover the rest itself.
 .PARAMETER LogFilePath
 Path of a JSON-lines log file. Empty means no logging. Never logs to the console, stdout belongs to JSON-RPC.
 .PARAMETER ActivateWhileLoop
@@ -31,7 +32,7 @@ function Start-TcmRemoteMcpServer {
     [CmdletBinding()]
     param(
         [string[]]$CmdletsToRegister,
-        [string[]]$CmdletsToRegisterFullLoad = @('Get-Help', 'New-TcmSession'),
+        [string[]]$CmdletsToRegisterFullLoad = @('Get-Help', 'New-TcmSession', 'Get-TcmSchemaField', 'New-TcmComponent', 'Set-TcmItemField', 'New-TcmPage', 'Find-TcmItem'),
         [string]$LogFilePath = $null,
         [bool]$ActivateWhileLoop = $true
     )

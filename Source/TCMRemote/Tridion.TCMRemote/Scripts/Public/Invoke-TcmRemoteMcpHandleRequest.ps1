@@ -6,7 +6,9 @@ Supports initialize, ping, tools/list and tools/call. Unknown methods return JSO
 tools/call invokes the cmdlet named in params.name with params.arguments splatted as parameters.
 All PowerShell streams of the cmdlet are captured, so nothing reaches stdout outside the JSON-RPC
 response: errors (TCMRemote cmdlets report most failures as non-terminating errors) set isError,
-warnings are appended to the text result.
+warnings are appended to the text result. A single structured result (a Tridion item, or the objects of
+Get-TcmSchemaField, Get-TcmItemField and Get-TcmPageContent) is returned as JSON with every property,
+several results as a table.
 .PARAMETER Request
 The parsed JSON-RPC request object.
 .PARAMETER ToolsListJson
@@ -90,7 +92,7 @@ function Invoke-TcmRemoteMcpHandleRequest {
 
             $text = ''
             if ($outputObjects.Count -gt 0) {
-                $text = ($outputObjects | Out-String -Width 250).Trim()
+                $text = ConvertTo-TcmRemoteMcpOutputText -OutputObject $outputObjects
             }
             $allLines = @($errorLines) + @($textLines)
             if ($text) { $allLines += $text }
@@ -118,4 +120,47 @@ function Invoke-TcmRemoteMcpHandleRequest {
             return '{"jsonrpc":"2.0","id":' + $idJson + ',"error":{"code":-32601,"message":"Method not found"}}'
         }
     }
+}
+
+<#
+.SYNOPSIS
+Renders tool output for the model: one structured object as JSON, anything else as formatted text.
+.DESCRIPTION
+A table hides most properties of a Tridion item, so a single item or PSCustomObject is serialized in full.
+Tridion REST model objects use Newtonsoft.Json (their $type discriminators included, null values left out),
+PSCustomObjects use ConvertTo-Json. Help views, strings and several objects keep the PowerShell formatting.
+Text over MaxLength characters is cut off with a note.
+#>
+function ConvertTo-TcmRemoteMcpOutputText {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$OutputObject,
+        [int]$MaxLength = 100000
+    )
+    $text = $null
+    if ($OutputObject.Count -eq 1) {
+        $single = $OutputObject[0]
+        $baseObject = if ($single -is [psobject]) { $single.PSObject.BaseObject } else { $single }
+        try {
+            if ($null -ne $baseObject -and ($baseObject.GetType().Namespace -eq 'Tridion.TCMRemote.OpenApiTCM30' -or $baseObject -is [Newtonsoft.Json.Linq.JToken])) {
+                $settings = [Newtonsoft.Json.JsonSerializerSettings]::new()
+                $settings.NullValueHandling = [Newtonsoft.Json.NullValueHandling]::Ignore
+                $text = [Newtonsoft.Json.JsonConvert]::SerializeObject($baseObject, [Newtonsoft.Json.Formatting]::Indented, $settings)
+            }
+            elseif ($baseObject -is [System.Management.Automation.PSCustomObject] -and $single.PSObject.TypeNames[0] -eq 'System.Management.Automation.PSCustomObject') {
+                $text = ConvertTo-Json -InputObject $single -Depth 12
+            }
+        }
+        catch {
+            Write-TcmRemoteLog -LogEntry @{ Level = 'Warn'; Message = "JSON rendering failed, falling back to text: $($_.Exception.Message)" }
+            $text = $null
+        }
+    }
+    if ($null -eq $text) {
+        $text = ($OutputObject | Out-String -Width 250).Trim()
+    }
+    if ($text.Length -gt $MaxLength) {
+        $text = $text.Substring(0, $MaxLength) + "`n... output cut off at $MaxLength characters; ask for fewer items or properties."
+    }
+    return $text
 }
