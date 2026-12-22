@@ -8,6 +8,8 @@ First public release.
 
 ### Platform
 
+- Requires Tridion Sites 10.1 or later; 10.1.4 is recommended. The API client is generated from the 10.1.4 OpenAPI specification, and some features need 10.1.4 endpoints, such as paging. Tridion Sites 10.0 lacks REST endpoints the module relies on, such as search, and is not supported.
+
 - Binary module for Windows PowerShell 5.1 (`net48`), PowerShell 7.4–7.5 (`net8.0`) and PowerShell 7.6+ (`net10.0`), on Windows, Linux and macOS.
 - REST API client generated from the Tridion Sites 10.1.4 OpenAPI specification (CoreService REST API v3.0). `Source/Tools/Update-OpenApiTCM30.ps1` normalizes newer specifications.
 - `System.Management.Automation` is no longer shipped inside the module. On PowerShell 7 the module no longer ships `System.Text.Json` either.
