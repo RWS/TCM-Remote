@@ -127,6 +127,11 @@ namespace Tridion.TCMRemote.Cmdlets.Content
                     model.FileName = fileName;
                     if (!string.IsNullOrWhiteSpace(PageTemplateId))
                         SetPageTemplate(api, model, PageTemplateId!, sg);
+                    // the Content Manager requires every region of the region schema on save, empty ones included
+                    var modelBuilder = new TcmPageBuilder(api, WriteWarning);
+                    var modelSchema = modelBuilder.GetPageSchema(model);
+                    if (modelSchema != null)
+                        modelBuilder.EnsureRegions(model, modelSchema);
                     var created = (Page)api.CreateAsync(model, true).GetAwaiter().GetResult();
                     pageId = created.Id;
                     page = (Page)api.GetItemAsync(Escape(pageId), null).GetAwaiter().GetResult();
@@ -168,10 +173,17 @@ namespace Tridion.TCMRemote.Cmdlets.Content
                      ?? throw new ArgumentException($"{ptId} is not a Page Template.");
             page.PageTemplate = new Link { IdRef = pt.Id, Title = pt.Title };
             page.IsPageTemplateInherited = false;
-            if (!TcmPageBuilder.IsNull(pt.PageSchema))
+            // The region schema follows the page template. The default model's metadata schema mirrors the
+            // Structure Group's region schema, which is invalid once the region schema changes, so reset both.
+            var regionSchema = TcmPageBuilder.IsNull(pt.PageSchema)
+                ? new Link { IdRef = TcmPageBuilder.NullUri }
+                : new Link { IdRef = pt.PageSchema.IdRef, Title = pt.PageSchema.Title };
+            if (!TcmPageBuilder.SameItem(page.RegionSchema?.IdRef, regionSchema.IdRef))
             {
-                page.RegionSchema = new Link { IdRef = pt.PageSchema.IdRef, Title = pt.PageSchema.Title };
+                page.RegionSchema = regionSchema;
                 page.Regions = new List<Region>();
+                page.MetadataSchema = new Link { IdRef = TcmPageBuilder.NullUri };
+                page.Metadata = null;
             }
         }
 

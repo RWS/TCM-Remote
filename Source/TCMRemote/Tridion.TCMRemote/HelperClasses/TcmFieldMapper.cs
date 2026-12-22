@@ -365,7 +365,7 @@ namespace Tridion.TCMRemote.HelperClasses
             return TcmJson.IsTcmUri(text) || (text?.StartsWith("ecl:", StringComparison.OrdinalIgnoreCase) ?? false) ? text!.Trim() : null;
         }
 
-        private static string GetString(JToken value) => value.Type == JTokenType.String ? value.Value<string>()! : value.ToString(Newtonsoft.Json.Formatting.None).Trim('"');
+        private static string GetString(JToken value) => value.Type == JTokenType.String ? value.Value<string>()! : value.ToString(Newtonsoft.Json.Formatting.None, Array.Empty<Newtonsoft.Json.JsonConverter>()).Trim('"'); // the params overload exists in every Newtonsoft.Json 13.x; PowerShell 7.4 loads 13.0.3 which lacks ToString(Formatting)
 
         private static string Describe(string path) => string.IsNullOrEmpty(path) ? string.Empty : $" for '{path.TrimEnd('.')}'";
     }

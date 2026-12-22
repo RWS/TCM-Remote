@@ -48,6 +48,7 @@ First public release.
   - `Get-TcmItemField` and `Set-TcmItemField` read and merge field values.
   - `New-TcmPage` creates a page from a prototype page or a page template. It places components following the region schema constraints, and can replace a prototype's placeholder component.
   - `Set-TcmPageContent` and `Get-TcmPageContent` change and show the component presentations per region.
+  - Live Pester tests (`Cmdlets/Content/TcmContent.Tests.ps1`) create a news component and its pages on the DXA example site, check the results and remove everything again. The test data is in `TCMRemote.PesterSetup.ps1`; override it in `TCMRemote.PesterSetup.Debug.ps1` for other environments.
 
 ### Changed cmdlets (parity with the legacy WCF module)
 
