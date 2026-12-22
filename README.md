@@ -326,10 +326,11 @@ Tests use [Pester 5](https://pester.dev/).
 
 ## Publishing to the PowerShell Gallery
 
-`.github/workflows/continuous-integration.yml` runs three jobs:
+`.github/workflows/continuous-integration.yml` runs four jobs:
 - **build**, on every push: builds, lints and runs the serverless tests on Windows.
 - **cross-platform**, on every push: imports the module and runs the serverless tests on Linux and macOS.
-- **live**, on pushes to `develop` when the `TCM_*` secrets exist: runs the live tests, including the content tests that create and remove items, then publishes based on the commit message:
+- **live**, for pushes and pull requests to `develop`: runs the live tests when the `TCM_*` secrets exist, including the content tests that create and remove items.
+- **publish**, on pushes to `develop` after the other jobs succeeded: publishes based on the commit message. It runs in the `psgallery` environment; add required reviewers to it under *Settings → Environments → psgallery*, so that every publish waits for approval.
 
 | Commit message contains | Result |
 |---|---|
@@ -347,7 +348,15 @@ powershell.exe -NoProfile -Command "Import-Module Pester -MinimumVersion 5.0; In
 
 To run the live tests in CI against a private Content Manager, use a self-hosted runner that can reach it, or GitHub larger runners with static IP addresses. Allowlisting the IP ranges of GitHub-hosted runners is not recommended: they span much of Azure and change often.
 
-A successful publish creates the git tag `v<version>`. Repository secret `NUGET_API_KEY` must hold a PowerShell Gallery API key scoped to `TCMRemote`. The version is set in `Source/TCMRemote/Directory.Build.props`.
+A successful publish creates the git tag `v<version>`.
+
+Release flow:
+1. Merge the work into `develop`.
+2. Run the live tests locally (see above).
+3. Push a commit with `[PublishToPSGalleryAsPreview]` and approve the publish job. This publishes `1.0.0-previewNNN`.
+4. Install the preview with `Install-PSResource TCMRemote -Prerelease` and test it in Windows PowerShell 5.1, PowerShell 7 and your MCP client. Fix and publish another preview as often as needed.
+5. Push a commit with `[PublishToPSGalleryAsRelease]` and approve it. This publishes `1.0.0`.
+6. Raise `Major`, `Minor` or `Patch` in `Source/TCMRemote/Directory.Build.props` for the next version; the Gallery does not accept a version twice. Repository secret `NUGET_API_KEY` must hold a PowerShell Gallery API key scoped to `TCMRemote`. The version is set in `Source/TCMRemote/Directory.Build.props`.
 
 ---
 
