@@ -7,7 +7,7 @@ TCMRemote is a binary PowerShell module on top of the Tridion Sites Content Mana
 - Tridion Sites 10.x, API generated from the Tridion Sites 10.1.4 OpenAPI specification
 - Windows PowerShell 5.1 and PowerShell 7.4+ on Windows, Linux and macOS
 - Interactive browser login (OIDC + PKCE) or unattended Client Credentials
-- 78 cmdlets: items, BluePrinting, versioning, publishing, translation, workflow, taxonomy, users, groups and more
+- 85 cmdlets: content creation (components and pages from JSON), items, BluePrinting, versioning, publishing, translation, workflow, taxonomy, users, groups and more
 - Built-in MCP server: `Start-TcmRemoteMcpServer`
 
 > **Status:** preview. Releases are published to the [PowerShell Gallery](https://www.powershellgallery.com/packages/TCMRemote/) by the CI workflow; see [CHANGELOG.md](CHANGELOG.md).
@@ -188,19 +188,51 @@ TCMRemote includes a client-side [Model Context Protocol](https://modelcontextpr
 }
 ```
 
+**Claude Desktop** (`%APPDATA%\Claude\claude_desktop_config.json` on Windows, `~/Library/Application Support/Claude/claude_desktop_config.json` on macOS):
+
+```json
+{
+  "mcpServers": {
+    "tcmremote": {
+      "command": "pwsh",
+      "args": ["-NoProfile", "-Command", "Import-Module TCMRemote; Start-TcmRemoteMcpServer"]
+    }
+  }
+}
+```
+
 **Claude Code**:
 
 ```shell
-claude mcp add tcmremote -- pwsh -NoProfile -Command "& { Import-Module TCMRemote; Start-TcmRemoteMcpServer }"
+claude mcp add tcmremote -- pwsh -NoProfile -Command "Import-Module TCMRemote; Start-TcmRemoteMcpServer"
 ```
 
-Then ask, for example: *"Connect to https://tridion.example.com and list the publications that are not yet localized from 100 Master."*
+On Windows, nested quotes in these commands are easy to get wrong. A small launcher script avoids that: put the `Import-Module` and `Start-TcmRemoteMcpServer` lines in, for example, `Start-TcmRemoteMcp.ps1`, and register `pwsh -NoProfile -File C:\path\Start-TcmRemoteMcp.ps1`. The script can also create the session up front with `New-TcmSession` and Client Credentials read from a secret store, so the model never sees them.
+
+Then ask, for example:
+- *"Connect to https://tridion.example.com and list the publications that are not yet localized from 100 Master."*
+- *"Create a news article about our product launch in the News folder of 200 Example Content, with an intro text in the metadata, and a page for it in the News structure group of 400 Example Site, based on the existing news article page."*
+
+For content creation the model follows the steps in the server instructions:
+1. It reads the schema with `Get-TcmSchemaField`, which returns field names, types and a template to fill in.
+2. It creates the component with `New-TcmComponent -Content <JSON> -Metadata <JSON>`.
+3. It creates the page with `New-TcmPage -PrototypePageId ... -ReplaceExisting`, which copies an existing page and puts the new component in place of its example component.
+
+What the model gets back:
+- Every tool describes its parameters.
+- A single result, such as an item, a schema description or page content, comes back as JSON with all properties. Several results come back as a table.
+- Warnings, for example about field names the schema doesn't know, are included in the result.
 
 Options:
 
 - `-CmdletsToRegister` limits the tools, for example to read-only cmdlets.
-- `-CmdletsToRegisterFullLoad` sends full syntax and parameter schemas for more cmdlets. This uses more tokens but helps smaller models.
+- `-CmdletsToRegisterFullLoad` adds the full syntax and examples to the descriptions of more tools. The default covers `Get-Help`, `New-TcmSession` and the content tools `Get-TcmSchemaField`, `New-TcmComponent`, `Set-TcmItemField`, `New-TcmPage` and `Find-TcmItem`. Every other tool still gets its parameter schema. More full-load tools use more tokens but help smaller models.
 - `-LogFilePath` writes a JSON-lines log. Nothing is ever logged to the console, because stdout carries the protocol.
+
+**Troubleshooting:**
+- *TcmSession is null*: `New-TcmSession` did not succeed, so there is no session yet. Ask the model to connect again. If it keeps failing, check that the Content Manager URL opens in your browser; a VPN that is not connected looks like a timeout.
+- *The server does not start or times out*: run the same `pwsh` command in a terminal to see errors. Pass `-LogFilePath "$env:TEMP\TcmRemoteMcpServer.log"` to log every request.
+- *Old tools after an update*: restart the MCP client. It keeps the server process, and therefore the loaded module, running. While it runs, the module DLLs are locked, so a local `dotnet build` cannot replace them.
 
 **Safety:**
 - The MCP server runs with **your** permissions.
@@ -280,13 +312,16 @@ Tests use [Pester 5](https://pester.dev/).
 
   Put server-specific overrides in `TCMRemote.PesterSetup.Debug.ps1` (git-ignored). Start with `Cmdlets/_TestEnvironment/TestPrerequisite.Tests.ps1`.
 
+- Most live tests only read. `Cmdlets/Content/TcmContent.Tests.ps1` writes: it creates a news component and two pages on the DXA example site, checks them, and removes them again. Its test data (`$tcmItemId_NewsFolder`, `$tcmItemId_NewsArticleSchema`, `$tcmItemId_NewsPrototypePage`, …) is defined in `TCMRemote.PesterSetup.ps1`; override it for a site that is not the DXA example site. To skip writing, exclude its tag: `Invoke-Pester -Path Source/TCMRemote/Tridion.TCMRemote/Cmdlets -ExcludeTag Create`.
+
 ---
 
 ## Publishing to the PowerShell Gallery
 
-`.github/workflows/continuous-integration.yml` runs two jobs:
-- It builds, lints and runs the serverless tests on every push.
-- On pushes to `develop`, it runs the live tests (when the `TCM_*` secrets exist), then publishes based on the commit message:
+`.github/workflows/continuous-integration.yml` runs three jobs:
+- **build**, on every push: builds, lints and runs the serverless tests on Windows.
+- **cross-platform**, on every push: imports the module and runs the serverless tests on Linux and macOS.
+- **live**, on pushes to `develop` when the `TCM_*` secrets exist: runs the live tests, including the content tests that create and remove items, then publishes based on the commit message:
 
 | Commit message contains | Result |
 |---|---|
