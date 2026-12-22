@@ -1,4 +1,4 @@
-﻿// Copyright (c) 2024-2026 RWS Holdings plc and its subsidiaries.
+// Copyright (c) 2024-2026 RWS Holdings plc and its subsidiaries.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -41,15 +41,22 @@ namespace Tridion.TCMRemote.Cmdlets.User
         /// <para type="description">TCM URI of the user to disable, e.g. "tcm:0-12-65536".</para>
         /// </summary>
         [Parameter(Mandatory = true, Position = 0, ValueFromPipeline = true, ValueFromPipelineByPropertyName = true)]
+        [Alias("Id")]
         [ValidateNotNullOrEmpty]
         public string ItemId { get; set; } = string.Empty;
+
+        /// <summary>
+        /// <para type="description">Write the updated user to the pipeline.</para>
+        /// </summary>
+        [Parameter(Mandatory = false)]
+        public SwitchParameter PassThru { get; set; }
 
         private TcmSession? _resolvedSession;
 
         protected override void BeginProcessing()
         {
             _resolvedSession = TcmSession
-                ?? SessionState.PSVariable.Get(TCMRemoteSessionStateTcmSession)?.Value as TcmSession;
+                ?? GetSessionVariable()?.Value as TcmSession;
 
             if (_resolvedSession == null)
                 ThrowTerminatingError(new ErrorRecord(
@@ -71,7 +78,7 @@ namespace Tridion.TCMRemote.Cmdlets.User
                               ?? new OpenApiTCM30.User { Id = ItemId };
                 current.IsEnabled = false;
                 var result = _resolvedSession.Client.UpdateUserAsync(ItemId, current).GetAwaiter().GetResult();
-                WriteObject(result);
+                if (PassThru.IsPresent) WriteObject(result);
             }
             catch (Exception ex)
             {

@@ -1,37 +1,47 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
+  <!--
+    Target frameworks, selected at import time by TCMRemote.psm1
+      net48    Windows PowerShell 5.1          (.NET Framework 4.8)
+      net8.0   PowerShell 7.4 and 7.5          (.NET 8 / .NET 9 runtime)
+      net10.0  PowerShell 7.6 and later        (.NET 10 runtime)
+    A net10.0 assembly cannot load on the .NET 8/9 runtime that hosts pwsh 7.4/7.5, hence net8.0 stays.
+  -->
   <PropertyGroup>
-    <TargetFrameworks>net48;net8.0</TargetFrameworks>
+    <TargetFrameworks>net48;net8.0;net10.0</TargetFrameworks>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
     <Nullable>enable</Nullable>
     <LangVersion>latest</LangVersion>
   </PropertyGroup>
 
-  <!-- PowerShell SDK references (framework-specific) -->
-  <ItemGroup Condition="'$(TargetFramework)' == 'net48'">
-    <PackageReference Include="PowerShellStandard.Library" Version="5.1.1" />
-  </ItemGroup>
-  <ItemGroup Condition="'$(TargetFramework)' == 'net8.0'">
-    <PackageReference Include="PowerShellStandard.Library" Version="5.1.1" />
-  </ItemGroup>
-
-  <!-- Authentication: Duende IdentityModel OidcClient (replaces IdentityModel.OidcClient) -->
+  <!-- PowerShell SDK: compile-time reference only, PowerShell itself provides System.Management.Automation at runtime -->
   <ItemGroup>
-    <PackageReference Include="Duende.IdentityModel.OidcClient" Version="6.0.0" />
+    <PackageReference Include="PowerShellStandard.Library" Version="5.1.1">
+      <IncludeAssets>compile</IncludeAssets>
+      <PrivateAssets>all</PrivateAssets>
+    </PackageReference>
   </ItemGroup>
 
-  <!-- JSON serialization -->
-  <ItemGroup>
-    <PackageReference Include="System.Text.Json" Version="9.0.4" />
-    <PackageReference Include="System.Text.Encodings.Web" Version="9.0.4" />
+  <!-- Authentication: Duende IdentityModel OidcClient, aligned with Tridion Access Management Desktop client and ISHRemote -->
+  <ItemGroup Condition="'$(TargetFramework)' == 'net48' OR '$(TargetFramework)' == 'net8.0'">
+    <PackageReference Include="Duende.IdentityModel" Version="7.1.0" />
+    <PackageReference Include="Duende.IdentityModel.OidcClient" Version="6.0.1" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="8.0.3" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(TargetFramework)' == 'net10.0'">
+    <PackageReference Include="Duende.IdentityModel" Version="8.1.0" />
+    <PackageReference Include="Duende.IdentityModel.OidcClient" Version="7.1.0" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.4" />
   </ItemGroup>
 
-  <!-- .NET Framework 4.8 compatibility shims -->
+  <!-- .NET Framework 4.8 compatibility shims; on net8.0+ these are part of the shared framework -->
   <ItemGroup Condition="'$(TargetFramework)' == 'net48'">
-    <PackageReference Include="Microsoft.Bcl.AsyncInterfaces" Version="9.0.4" />
-    <PackageReference Include="System.Runtime.CompilerServices.Unsafe" Version="6.0.0" />
-    <PackageReference Include="System.Memory" Version="4.5.5" />
+    <PackageReference Include="System.Text.Json" Version="8.0.6" />
+    <PackageReference Include="System.Text.Encodings.Web" Version="8.0.0" />
+    <PackageReference Include="Microsoft.Bcl.AsyncInterfaces" Version="8.0.0" />
+    <PackageReference Include="System.Runtime.CompilerServices.Unsafe" Version="6.1.2" />
+    <PackageReference Include="System.Memory" Version="4.6.3" />
     <PackageReference Include="System.ComponentModel.Annotations" Version="5.0.0" />
     <PackageReference Include="System.Net.Http" Version="4.3.4" />
   </ItemGroup>
@@ -63,74 +73,84 @@
     <XmlDocToolsPath>net48\XmlDoc2CmdletDoc.dll</XmlDocToolsPath>
   </PropertyGroup>
 
-  <!-- Move generated MAML help next to module root (generated once from net48 build) -->
+  <PropertyGroup>
+    <TCMRemoteDir>$(ProjectDir)bin/$(Configuration)/TCMRemote</TCMRemoteDir>
+  </PropertyGroup>
+
+  <!-- Start every build with an empty packaging folder, so removed files never linger into a PSGallery package -->
+  <Target Name="CleanTCMRemotePackagingFolder" BeforeTargets="BeforeBuild" Condition="'$(TargetFramework)' == 'net48'">
+    <RemoveDir Directories="$(TCMRemoteDir)" Condition="Exists('$(TCMRemoteDir)')" />
+    <Message Text="Tridion.TCMRemote.csproj[$(TargetFramework)] CleanTCMRemotePackagingFolder cleaned [$(TCMRemoteDir)]" Importance="high" />
+  </Target>
+
+  <!-- Tridion.TCMRemote.dll-Help.xml is generated next to the net48 dll, then copied to the module root and to every framework folder -->
   <Target Name="CopyCmdletDoc" AfterTargets="AfterBuild" Condition="'$(TargetFramework)' == 'net48'">
     <PropertyGroup>
-      <TCMRemoteDir>$(ProjectDir)bin/$(Configuration)/TCMRemote</TCMRemoteDir>
+      <TCMRemoteHelpXmlFilePath>$(TargetPath)-Help.xml</TCMRemoteHelpXmlFilePath>
     </PropertyGroup>
-    <MakeDir Directories="$(TCMRemoteDir)" Condition="!Exists('$(TCMRemoteDir)')" />
-    <Move SourceFiles="$(TargetPath)-Help.xml" DestinationFolder="$(TCMRemoteDir)" Condition="Exists('$(TargetPath)-Help.xml')" />
+    <Error Text="Tridion.TCMRemote.csproj[$(TargetFramework)] CopyCmdletDoc reports [$(TCMRemoteHelpXmlFilePath)] does not exist" Condition="!Exists('$(TCMRemoteHelpXmlFilePath)')" />
+    <MakeDir Directories="$(TCMRemoteDir);$(TCMRemoteDir)/net48;$(TCMRemoteDir)/net8.0;$(TCMRemoteDir)/net10.0" />
+    <Copy SourceFiles="$(TCMRemoteHelpXmlFilePath)" DestinationFolder="$(TCMRemoteDir)" />
+    <Copy SourceFiles="$(TCMRemoteHelpXmlFilePath)" DestinationFolder="$(TCMRemoteDir)/net8.0" />
+    <Copy SourceFiles="$(TCMRemoteHelpXmlFilePath)" DestinationFolder="$(TCMRemoteDir)/net10.0" />
   </Target>
 
   <!-- Generating Module Manifest only once, driven by the net48 build -->
   <Target Name="ModuleManifest" AfterTargets="CopyCmdletDoc" Condition="'$(TargetFramework)' == 'net48'">
     <PropertyGroup>
-      <PwshExe Condition=" '$(PwshExe)'=='' ">"C:\Program Files\PowerShell\7\pwsh.exe"</PwshExe>
-      <PowerShellExe Condition=" '$(PowerShellExe)'=='' ">"%SystemRoot%\system32\WindowsPowerShell\v1.0\powershell.exe"</PowerShellExe>
-      <TCMRemoteDir>$(ProjectDir)bin/$(Configuration)/TCMRemote</TCMRemoteDir>
+      <PowerShellExe Condition=" '$(PowerShellExe)'=='' ">&quot;%SystemRoot%\system32\WindowsPowerShell\v1.0\powershell.exe&quot;</PowerShellExe>
       <TCMRemote48DllFilePath>$(ProjectDir)bin/$(Configuration)/net48/Tridion.TCMRemote.dll</TCMRemote48DllFilePath>
       <ManifestFilePath>$(TCMRemoteDir)/$(ModuleName).psd1</ManifestFilePath>
       <RootModuleFileName>$(ModuleName).psm1</RootModuleFileName>
       <FormatsToProcessFileName>$(ModuleName).Format.ps1xml</FormatsToProcessFileName>
+      <FunctionsToExport>'Get-TcmAuxSessionState','New-TcmAuxCompletionResult','Register-TcmAuxParameterCompleter','Write-TcmRemoteLog','Start-TcmRemoteMcpServer','Register-TcmRemoteMcpTool','Register-TcmRemoteMcpInstructions','Invoke-TcmRemoteMcpHandleRequest'</FunctionsToExport>
     </PropertyGroup>
     <MakeDir Directories="$(TCMRemoteDir)" Condition="!Exists('$(TCMRemoteDir)')" />
-    <!-- Generate PSD1 manifest; inject Prerelease tag in place of empty ReleaseNotes -->
-    <Exec Command="$(PowerShellExe) -NoProfile -NonInteractive -command &quot;Import-Module $(TCMRemote48DllFilePath) -Force;$cmdletsToExport=(Get-Module -Name Tridion.TCMRemote).ExportedCommands.Keys;New-ModuleManifest -Path '$(ManifestFilePath)' -FormatsToProcess '$(FormatsToProcessFileName)' -FunctionsToExport @('Get-TcmAuxSessionState','New-TcmAuxCompletionResult','Register-TcmAuxParameterCompleter','Write-TcmRemoteLog') -RootModule '$(RootModuleFileName)' -ModuleVersion '$(ModuleVersion)' -Guid '$(ModuleGuid)' -Author '$(Authors)' -CompanyName '$(CompanyName)' -Copyright '$(Copyright)' -Description '$(ModuleDescription)' -PowerShellVersion '$(MinPowerShellVersion)' -ClrVersion '$(MinCLRVersion)' -DotNetFrameworkVersion '$(MinDotNetVersion)' -LicenseUri '$(LicenseUri)' -ProjectUri '$(ProjectUri)' -CmdletsToExport @($cmdletsToExport);(Get-Content -Raw -Path '$(ManifestFilePath)').Replace('# ReleaseNotes = ''''','Prerelease = ''$(Prerelease)''') | Set-Content -Path '$(ManifestFilePath)'&quot;" />
+    <!-- Generate PSD1 manifest; New-ModuleManifest on PS5.1 has no -Prerelease, so it is injected after the ReleaseNotes line. '%40' is an escaped '@' -->
+    <Exec Command="$(PowerShellExe) -NoProfile -NonInteractive -command &quot;Import-Module $(TCMRemote48DllFilePath) -Force;$cmdletsToExport=(Get-Module -Name Tridion.TCMRemote).ExportedCommands.Keys;New-ModuleManifest -Path '$(ManifestFilePath)' -FormatsToProcess '$(FormatsToProcessFileName)' -FunctionsToExport %40($(FunctionsToExport)) -AliasesToExport %40() -VariablesToExport %40() -RootModule '$(RootModuleFileName)' -ModuleVersion '$(ModuleVersion)' -Guid '$(ModuleGuid)' -Author '$(Authors)' -CompanyName '$(CompanyName)' -Copyright '$(Copyright)' -Description '$(ModuleDescription)' -PowerShellVersion '$(MinPowerShellVersion)' -CompatiblePSEditions %40('Desktop','Core') -ClrVersion '$(MinCLRVersion)' -DotNetFrameworkVersion '$(MinDotNetVersion)' -Tags %40($(ModuleTags)) -LicenseUri '$(LicenseUri)' -ProjectUri '$(ProjectUri)' -ReleaseNotes '$(ReleaseNotesUri)' -CmdletsToExport %40($cmdletsToExport);$releaseNotesLine='ReleaseNotes = ''$(ReleaseNotesUri)''';(Get-Content -Raw -Path '$(ManifestFilePath)').Replace($releaseNotesLine, $releaseNotesLine + [Environment]::NewLine + [Environment]::NewLine + '        Prerelease = ''$(Prerelease)''') | Set-Content -Path '$(ManifestFilePath)'&quot;" />
+    <Message Text="Tridion.TCMRemote.csproj[$(TargetFramework)] ModuleManifest completed" Importance="high" />
   </Target>
 
   <!-- Copy all required files into the TCMRemote packaging folder (runs for all target frameworks) -->
   <Target Name="CopyRequiredFilesToPowerShellModuleFolder" AfterTargets="ModuleManifest">
     <PropertyGroup>
-      <LocalPSRepoDir>$(ProjectDir)bin/$(Configuration)</LocalPSRepoDir>
-      <TCMRemoteFrameworkDir>$(ProjectDir)bin/$(Configuration)/TCMRemote/$(TargetFramework)</TCMRemoteFrameworkDir>
+      <TCMRemoteFrameworkDir>$(TCMRemoteDir)/$(TargetFramework)</TCMRemoteFrameworkDir>
     </PropertyGroup>
 
     <ItemGroup>
-      <TCMRemoteFiles Include="$(TargetDir)/**/*.*" />
-      <TCMRemoteScriptFiles Include="$(ProjectDir)/Scripts/**/*.*" />
+      <TCMRemoteFiles Include="$(TargetDir)/**/*.*" Exclude="$(TargetDir)/**/*.pdb" Condition="'$(Configuration)' == 'Release'" />
+      <TCMRemoteFiles Include="$(TargetDir)/**/*.*" Condition="'$(Configuration)' != 'Release'" />
+      <TCMRemoteScriptFiles Include="$(ProjectDir)Scripts/**/*.*" Exclude="$(ProjectDir)Scripts/**/*.Tests.ps1" />
     </ItemGroup>
 
-    <RemoveDir Directories="$(TCMRemoteFrameworkDir)" Condition="Exists('$(TCMRemoteFrameworkDir)')" />
-    <MakeDir Directories="$(TCMRemoteFrameworkDir)" />
-    <Copy SourceFiles="@(TCMRemoteFiles)" DestinationFiles="@(TCMRemoteFiles->'$(TCMRemoteFrameworkDir)\%(RecursiveDir)%(Filename)%(Extension)')" />
-    <!-- hyphen-gt arrow needs to remain entity gt -->
-    <Copy SourceFiles="@(TCMRemoteScriptFiles)" DestinationFiles="@(TCMRemoteScriptFiles->'$(LocalPSRepoDir)\TCMRemote\Scripts\%(RecursiveDir)%(Filename)%(Extension)')" />
-    <!-- hyphen-gt arrow needs to remain entity gt -->
-    <Copy SourceFiles="$(ProjectDir)TCMRemote.psm1" DestinationFolder="$(ProjectDir)bin/$(Configuration)/TCMRemote" Condition="'$(TargetFramework)' == 'net48'" />
-    <Copy SourceFiles="$(ProjectDir)TCMRemote.Format.ps1xml" DestinationFolder="$(ProjectDir)bin/$(Configuration)/TCMRemote" Condition="'$(TargetFramework)' == 'net48'" />
+    <MakeDir Directories="$(TCMRemoteFrameworkDir)" Condition="!Exists('$(TCMRemoteFrameworkDir)')" />
+    <Copy SourceFiles="@(TCMRemoteFiles)" DestinationFiles="@(TCMRemoteFiles-&gt;'$(TCMRemoteFrameworkDir)\%(RecursiveDir)%(Filename)%(Extension)')" /><!-- hyphen-gt arrow needs to remain entity gt -->
+    <Copy SourceFiles="@(TCMRemoteScriptFiles)" DestinationFiles="@(TCMRemoteScriptFiles-&gt;'$(TCMRemoteDir)\Scripts\%(RecursiveDir)%(Filename)%(Extension)')" /><!-- hyphen-gt arrow needs to remain entity gt -->
+    <Copy SourceFiles="$(ProjectDir)..\..\..\Doc\McpInstructions-TCMRemote.md" DestinationFolder="$(TCMRemoteDir)\Scripts\Public\" />
+    <Copy SourceFiles="$(ProjectDir)TCMRemote.psm1" DestinationFolder="$(TCMRemoteDir)" />
+    <Copy SourceFiles="$(ProjectDir)TCMRemote.Format.ps1xml" DestinationFolder="$(TCMRemoteDir)" />
+    <Copy SourceFiles="$(ProjectDir)..\..\..\LICENSE" DestinationFolder="$(TCMRemoteDir)" />
+    <Message Text="Tridion.TCMRemote.csproj[$(TargetFramework)] CopyRequiredFilesToPowerShellModuleFolder completed" Importance="high" />
   </Target>
 
-  <!-- Build a local .nupkg for testing PSGallery install flow (Release + net48 only) -->
-  <Target Name="GenerateLocalPowerShellModule" AfterTargets="CopyRequiredFilesToPowerShellModuleFolder" Condition="'$(Configuration)|$(Platform)'=='Release|AnyCPU' AND '$(TargetFramework)' == 'net48'">
+  <!-- Build a local .nupkg for testing the PSGallery install flow (Release only, after the last framework built) -->
+  <Target Name="GenerateLocalPowerShellModule" AfterTargets="CopyRequiredFilesToPowerShellModuleFolder" Condition="'$(Configuration)|$(Platform)'=='Release|AnyCPU' AND '$(TargetFramework)' == 'net48' AND '$(SkipLocalPowerShellModule)' != 'true'">
     <PropertyGroup>
       <LocalPSRepo>$(ProjectDir)bin\$(Configuration)</LocalPSRepo>
-      <TCMRemoteModulePath>$(ProjectDir)bin/$(Configuration)/TCMRemote</TCMRemoteModulePath>
       <TCMRemoteModuleFileName>$(ProjectDir)bin/$(Configuration)/TCMRemote.$(ModuleVersion)-$(Prerelease).nupkg</TCMRemoteModuleFileName>
-      <NuGetApiKey Condition=" '$(NuGetApiKey)' == ''">$(NUGET_API_KEY)</NuGetApiKey>
       <NuGetApiKey Condition=" '$(NuGetApiKey)' == ''">AnyStringWillDo</NuGetApiKey>
     </PropertyGroup>
 
     <Delete Files="$(TCMRemoteModuleFileName)" Condition="Exists('$(TCMRemoteModuleFileName)')" />
 
-    <Exec Command="pwsh -NonInteractive -command &quot;Register-PSRepository -Name LocalPSRepo -SourceLocation '$(LocalPSRepo)' -ScriptSourceLocation '$(LocalPSRepo)' -InstallationPolicy Trusted&quot;" />
-    <Exec Command="pwsh -NonInteractive -command &quot;Publish-Module -Path '$(TCMRemoteModulePath)' -Repository LocalPsRepo -NuGetApiKey '$(NuGetApiKey)'&quot;" />
-    <Exec Command="pwsh -NonInteractive -command &quot;Unregister-PSRepository -Name LocalPSRepo&quot;" />
+    <Exec Command="pwsh -NoProfile -NonInteractive -command &quot;Register-PSRepository -Name TCMRemoteLocalPSRepo -SourceLocation '$(LocalPSRepo)' -ScriptSourceLocation '$(LocalPSRepo)' -InstallationPolicy Trusted&quot;" />
+    <Exec Command="pwsh -NoProfile -NonInteractive -command &quot;Publish-Module -Path '$(TCMRemoteDir)' -Repository TCMRemoteLocalPSRepo -NuGetApiKey '$(NuGetApiKey)'&quot;" ContinueOnError="true" />
+    <Exec Command="pwsh -NoProfile -NonInteractive -command &quot;Unregister-PSRepository -Name TCMRemoteLocalPSRepo&quot;" />
   </Target>
 
   <PropertyGroup>
     <!-- Suppress CS1591: Missing XML comment for publicly visible type/member -->
-    <!-- Suppress pre-existing nullable/unused warnings in legacy authentication and helper code -->
-    <NoWarn>1591;8601;8602;8603;8618;8622;8625;0414</NoWarn>
+    <NoWarn>1591</NoWarn>
   </PropertyGroup>
 
 </Project>

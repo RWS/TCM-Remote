@@ -50,6 +50,16 @@ namespace Tridion.TCMRemote.Cmdlets
         /// </summary>
         internal const string TCMRemoteSessionStateTcmSession = "TCMRemoteSessionStateTcmSession";
         /// <summary>
+        /// Global copy of the session variable, aligned with ISHRemote. New-TcmSession called from inside a function or
+        /// module (e.g. the MCP server's request handler) sets its local variable in that function's scope only;
+        /// the global copy keeps the session available to every later call.
+        /// </summary>
+        internal const string TCMRemoteSessionStateGlobalTcmSession = "global:TCMRemoteSessionStateTcmSession";
+
+        /// <summary>The session variable set by New-TcmSession: the one visible in the current scope, else the global one.</summary>
+        protected PSVariable? GetSessionVariable() =>
+            SessionState.PSVariable.Get(TCMRemoteSessionStateTcmSession) ?? SessionState.PSVariable.Get(TCMRemoteSessionStateGlobalTcmSession);
+        /// <summary>
         /// Error message you get when you didn't pass an explicit -TcmSession on the cmdlet, or New-TcmSession didn't set the SessionState variable
         /// </summary>
         internal const string TCMRemoteSessionStateTcmSessionException = "TcmSession is null. Please create a session first using New-TcmSession. Or explicitly pass parameter -TcmSession to your cmdlet.";

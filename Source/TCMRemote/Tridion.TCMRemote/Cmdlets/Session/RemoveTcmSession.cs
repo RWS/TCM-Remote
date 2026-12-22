@@ -44,7 +44,7 @@ namespace Tridion.TCMRemote.Cmdlets.Session
             try
             {
                 var session = TcmSession
-                    ?? SessionState.PSVariable.Get(TCMRemoteSessionStateTcmSession)?.Value as TcmSession;
+                    ?? GetSessionVariable()?.Value as TcmSession;
 
                 if (session == null)
                 {
@@ -58,6 +58,8 @@ namespace Tridion.TCMRemote.Cmdlets.Session
                 WriteVerbose($"Removing TcmSession: {session.Name}");
                 session.Dispose();
                 SessionState.PSVariable.Remove(TCMRemoteSessionStateTcmSession);
+                if (SessionState.PSVariable.Get(TCMRemoteSessionStateGlobalTcmSession) != null)
+                    SessionState.PSVariable.Remove(TCMRemoteSessionStateGlobalTcmSession);
                 WriteVerbose("TcmSession removed.");
             }
             catch (Exception ex)

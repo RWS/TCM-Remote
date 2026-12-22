@@ -24,29 +24,34 @@ namespace Tridion.TCMRemote.Objects.Public
     /// </summary>
     public class TcmSession : IDisposable
     {
-        /// <summary>
-        /// Access Management Client Application Id that is typically configured in Access Management to allow a local redirect (http://127.0.0.1:SomePort/)
-        /// This option is not typically used but allows validating other applications like Tridion_Sites_Content_Porter
-        /// </summary>
         private readonly TridionCoreServiceClient _client;
         private readonly string _baseUrl;
         private readonly string _authenticationType;
+        private readonly string? _accessManagementUrl;
         private readonly DateTime _createdAt;
+        private bool _disposed;
 
         /// <summary>
-        /// Creates a session object holding contracts and proxies to the rest services API. Takes care of username/password and 'Active Directory' authentication (NetworkCredential) to the Secure Token Service.
+        /// Creates a session object holding the authenticated REST API client of one Tridion Sites Content Manager.
         /// </summary>
-        /// <param name="client"></param>
-        /// <param name="baseUrl"></param>
-        /// <param name="authenticationType"></param>
+        /// <param name="client">Authenticated REST client.</param>
+        /// <param name="baseUrl">Root URL of the Tridion Sites server.</param>
+        /// <param name="authenticationType">Browser or ClientCredentials.</param>
+        /// <param name="accessManagementUrl">Tridion Access Management URL that issues the tokens.</param>
         /// <exception cref="ArgumentNullException"></exception>
-        public TcmSession(TridionCoreServiceClient client, string baseUrl, string authenticationType)
+        public TcmSession(TridionCoreServiceClient client, string baseUrl, string authenticationType, string? accessManagementUrl = null)
         {
             _client = client ?? throw new ArgumentNullException(nameof(client));
             _baseUrl = baseUrl ?? throw new ArgumentNullException(nameof(baseUrl));
             _authenticationType = authenticationType;
+            _accessManagementUrl = accessManagementUrl;
             _createdAt = DateTime.UtcNow;
         }
+
+        /// <summary>
+        /// Gets the Tridion Access Management URL that issues the tokens of this session
+        /// </summary>
+        public string? AccessManagementUrl => _accessManagementUrl;
 
         /// <summary>
         /// Gets the Tridion Core Service client
@@ -73,9 +78,15 @@ namespace Tridion.TCMRemote.Objects.Public
         /// </summary>
         public string Name => $"TcmSession_{_createdAt:yyyyMMddHHmmss}";
 
+        /// <summary>
+        /// Disposes the REST client and forgets the cached tokens, so a next New-TcmSession authenticates again.
+        /// </summary>
         public void Dispose()
         {
-            _client?.Dispose();
+            if (_disposed) return;
+            _disposed = true;
+            _client.AuthenticationService.ClearCachedTokens();
+            _client.Dispose();
         }
     }
 

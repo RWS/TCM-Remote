@@ -1,4 +1,4 @@
-﻿// Copyright (c) 2024-2026 RWS Holdings plc and its subsidiaries.
+// Copyright (c) 2024-2026 RWS Holdings plc and its subsidiaries.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -12,14 +12,13 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-using Newtonsoft.Json;
 using System;
 using System.Collections.Generic;
 using System.Net.Http;
 using System.Net.Http.Headers;
-using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using Tridion.TCMRemote.HelperClasses;
 using Tridion.TCMRemote.Interfaces;
 using Tridion.TCMRemote.OpenApiTCM30;
 
@@ -40,12 +39,16 @@ namespace Tridion.TCMRemote.Clients
         /// </summary>
         /// <param name="baseUrl">Root URL of the Tridion Sites server, e.g. <c>https://tridion.example.com</c>.</param>
         /// <param name="authService">Authentication service that provides bearer tokens.</param>
-        public TridionCoreServiceClient(string baseUrl, IAuthenticationService authService)
+        /// <param name="ignoreSslErrors">Skip TLS certificate validation, for development and test environments only.</param>
+        public TridionCoreServiceClient(string baseUrl, IAuthenticationService authService, bool ignoreSslErrors = false)
         {
             _apiBaseUrl  = baseUrl.TrimEnd('/') + "/api";
             _authService = authService ?? throw new ArgumentNullException(nameof(authService));
-            _httpClient  = new HttpClient { Timeout = TimeSpan.FromMinutes(5) };
+            _httpClient  = TcmHttpClientFactory.Create(ignoreSslErrors);
         }
+
+        /// <summary>Authentication service providing the bearer tokens for this client.</summary>
+        public IAuthenticationService AuthenticationService => _authService;
 
         // ------------------------------------------------------------------ Raw API client
 
@@ -393,22 +396,5 @@ namespace Tridion.TCMRemote.Clients
 
         private static string EscapeItemId(string itemId) =>
             Uri.EscapeDataString(itemId.Replace(":", "_"));
-
-        private static string BuildUrl(string baseUrl, params (string Key, string? Value)[] queryParams)
-        {
-            var sb = new StringBuilder(baseUrl).Append('?');
-            foreach (var (key, value) in queryParams)
-            {
-                if (!string.IsNullOrEmpty(value))
-                    sb.Append(key).Append('=').Append(Uri.EscapeDataString(value)).Append('&');
-            }
-            return sb.ToString().TrimEnd('&', '?');
-        }
-
-        private static StringContent JsonContent<T>(T obj) =>
-            new StringContent(JsonConvert.SerializeObject(obj), Encoding.UTF8, "application/json");
-
-        private static T? Deserialize<T>(string json) =>
-            JsonConvert.DeserializeObject<T>(json);
     }
 }

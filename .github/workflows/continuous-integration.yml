@@ -1,0 +1,319 @@
+name: Continuous Integration
+
+# Two-job design, aligned with ISHRemote:
+#   build  — fast lane: Release build + lint + serverless Pester (MCP). No secrets.
+#            Triggers on every push/PR to any branch. Uploads the compiled module as an artifact.
+#   live   — live integration tests against a real Tridion Sites server. Needs secrets.
+#            Runs only after build succeeds and only for develop-targeting pushes/PRs.
+#            Publishes to the PowerShell Gallery when the commit message holds
+#            [PublishToPSGalleryAsPreview] or [PublishToPSGalleryAsRelease].
+#
+# Repository secrets used by the live job:
+#   TCM_BASE_URL, TCM_CLIENT_ID, TCM_CLIENT_SECRET, optional TCM_ACCESS_MANAGEMENT_URL, NUGET_API_KEY
+
+on:
+  push:
+    paths:
+      - 'Source/**'
+      - 'Doc/**'
+      - '*.md'
+      - '.github/workflows/**'
+  pull_request:
+    paths:
+      - 'Source/**'
+      - 'Doc/**'
+      - '*.md'
+      - '.github/workflows/**'
+  workflow_dispatch:
+
+# Least-privilege default; only the live job elevates to contents: write, to tag the published version.
+permissions:
+  contents: read
+
+env:
+  TCMGITHUB_RUN_NUMBER: ${{ github.run_number }}
+  TCMGITHUB_SERVER_URL: ${{ github.server_url }}
+  TCMGITHUB_REPOSITORY: ${{ github.repository }}
+  TCMGITHUB_RUN_ID: ${{ github.run_id }}
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+
+jobs:
+
+  # ---------------------------------------------------------------------------
+  # Fast lane — no secrets
+  # ---------------------------------------------------------------------------
+  build:
+    name: Build, lint and serverless tests
+    # Windows: the net48 build, XmlDoc2CmdletDoc and the manifest generation (powershell.exe) need it
+    runs-on: windows-latest
+
+    steps:
+    - name: "Info: Workflow setup"
+      shell: pwsh
+      run: |
+          echo ("PSVersionTable PSEdition["+$PSVersionTable.PSEdition+"] PSVersion["+$PSVersionTable.PSVersion+"]")
+          echo "GITHUB_REF[$env:GITHUB_REF] GITHUB_RUN_NUMBER[$env:GITHUB_RUN_NUMBER] TCMGITHUB_RUN_NUMBER[$env:TCMGITHUB_RUN_NUMBER]"
+
+    - uses: actions/checkout@v4
+
+    - name: Setup .NET 8.0.x and 10.0.x
+      uses: actions/setup-dotnet@v4
+      with:
+        dotnet-version: |
+          8.0.x
+          10.0.x
+
+    - name: Restore
+      shell: pwsh
+      run: dotnet restore Source/TCMRemote/TCMRemote.sln
+
+    - name: Build Solution (Release)
+      shell: pwsh
+      run: dotnet build --no-restore --no-incremental --configuration Release Source/TCMRemote/TCMRemote.sln -p:SkipLocalPowerShellModule=true
+
+    - name: Show generated module manifest
+      shell: pwsh
+      run: |
+        $manifestPath = 'Source/TCMRemote/Tridion.TCMRemote/bin/Release/TCMRemote/TCMRemote.psd1'
+        Test-ModuleManifest -Path $manifestPath | Format-List Name, Version, PrivateData, CompatiblePSEditions, PowerShellVersion
+        Get-Content $manifestPath | Select-String 'Prerelease'
+
+    - name: Module setup (PSScriptAnalyzer + Pester)
+      shell: pwsh
+      run: |
+        Set-PSRepository PSGallery -InstallationPolicy Trusted
+        Install-Module PSScriptAnalyzer -ErrorAction Stop
+        Install-Module Pester -MinimumVersion 5.5.0 -Force -SkipPublisherCheck -Scope CurrentUser
+
+    - name: Lint with PSScriptAnalyzer
+      shell: pwsh
+      run: |
+        $issues = Invoke-ScriptAnalyzer -Path Source/TCMRemote/Tridion.TCMRemote/Scripts -Recurse
+        $issues | Format-Table -AutoSize | Out-String -Width 200
+        $errors = $issues.Where({ $_.Severity -eq 'Error' })
+        if ($errors) { throw "PSScriptAnalyzer found $($errors.Count) error(s)." }
+
+    - name: Smoke test module import on PowerShell 7.x and Windows PowerShell 5.1
+      shell: pwsh
+      run: |
+        $checkScript = Join-Path $env:RUNNER_TEMP 'Test-TcmRemoteImport.ps1'
+        Set-Content -Path $checkScript -Value @'
+        param([string]$ModulePath)
+        $ErrorActionPreference = 'Stop'
+        Import-Module $ModulePath
+        $cmdlets = @(Get-Command -Module TCMRemote, Tridion.TCMRemote -CommandType Cmdlet)
+        if ($cmdlets.Count -lt 70) { throw "Only $($cmdlets.Count) cmdlets loaded" }
+        $noHelp = @($cmdlets | Where-Object { -not (Get-Help $_.Name).Synopsis })
+        if ($noHelp) { throw "Cmdlets without help: $($noHelp.Name -join ', ')" }
+        "PS[$($PSVersionTable.PSVersion)] cmdlets[$($cmdlets.Count)] help ok"
+        '@
+        $module = (Resolve-Path 'Source/TCMRemote/Tridion.TCMRemote/bin/Release/TCMRemote/TCMRemote.psd1').Path
+        pwsh -NoProfile -File $checkScript -ModulePath $module
+        if ($LASTEXITCODE) { throw 'PowerShell 7 import failed' }
+        powershell.exe -NoProfile -File $checkScript -ModulePath $module
+        if ($LASTEXITCODE) { throw 'Windows PowerShell 5.1 import failed' }
+
+    - name: Pester serverless tests (MCP)
+      shell: pwsh
+      run: |
+        Import-Module Pester -MinimumVersion 5.5.0 -Force
+        $config = New-PesterConfiguration
+        $config.Run.Path = 'Source/TCMRemote/Tridion.TCMRemote/Scripts/Public/'
+        $config.Filter.Tag = 'Serverless'
+        $config.Output.Verbosity = 'Detailed'
+        $config.Run.Exit = $true
+        Invoke-Pester -Configuration $config
+
+    - name: Archive TCMRemote module
+      uses: actions/upload-artifact@v4
+      with:
+        name: TCMRemote-MainCI-Module
+        path: Source/TCMRemote/Tridion.TCMRemote/bin/Release/TCMRemote/
+
+
+  # ---------------------------------------------------------------------------
+  # Cross-platform — the module built on Windows, imported and tested on Linux and macOS
+  # ---------------------------------------------------------------------------
+  cross-platform:
+    name: Serverless tests on ${{ matrix.os }}
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Download TCMRemote module artifact
+      uses: actions/download-artifact@v4
+      with:
+        name: TCMRemote-MainCI-Module
+        path: Source/TCMRemote/Tridion.TCMRemote/bin/Release/TCMRemote/
+
+    - name: Import module and check cmdlets and help
+      shell: pwsh
+      run: |
+        "OS[$([System.Runtime.InteropServices.RuntimeInformation]::OSDescription)] PS[$($PSVersionTable.PSVersion)] runtime[$([Environment]::Version)]"
+        Import-Module ./Source/TCMRemote/Tridion.TCMRemote/bin/Release/TCMRemote/TCMRemote.psd1 -ErrorAction Stop
+        $cmdlets = @(Get-Command -Module TCMRemote, Tridion.TCMRemote -CommandType Cmdlet)
+        if ($cmdlets.Count -lt 70) { throw "Only $($cmdlets.Count) cmdlets loaded" }
+        $noHelp = @($cmdlets | Where-Object { -not (Get-Help $_.Name).Synopsis })
+        if ($noHelp) { throw "Cmdlets without help: $($noHelp.Name -join ', ')" }
+        "cmdlets[$($cmdlets.Count)] help ok"
+
+    - name: Pester serverless tests (MCP)
+      shell: pwsh
+      run: |
+        Set-PSRepository PSGallery -InstallationPolicy Trusted
+        Install-Module Pester -MinimumVersion 5.5.0 -Force -SkipPublisherCheck -Scope CurrentUser
+        Import-Module Pester -MinimumVersion 5.5.0 -Force
+        $config = New-PesterConfiguration
+        $config.Run.Path = 'Source/TCMRemote/Tridion.TCMRemote/Scripts/Public/'
+        $config.Filter.Tag = 'Serverless'
+        $config.Output.Verbosity = 'Detailed'
+        $config.Run.Exit = $true
+        Invoke-Pester -Configuration $config
+
+
+  # ---------------------------------------------------------------------------
+  # Live integration tests and PowerShell Gallery publishing
+  # ---------------------------------------------------------------------------
+  live:
+    name: Live integration tests and publish
+    runs-on: windows-latest
+    needs: [build, cross-platform] # never publish a package that fails on Linux or macOS
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/develop') || (github.event_name == 'pull_request' && github.base_ref == 'develop' && github.event.pull_request.head.repo.full_name == github.repository)
+    permissions:
+      contents: write # only to create the git tag after a successful PSGallery publish
+    concurrency:
+      group: run-tests-on-tcmbaseurl
+      cancel-in-progress: false
+    env:
+      TCM_BASE_URL: ${{ secrets.TCM_BASE_URL }}
+      TCM_CLIENT_ID: ${{ secrets.TCM_CLIENT_ID }}
+      TCM_CLIENT_SECRET: ${{ secrets.TCM_CLIENT_SECRET }}
+      TCM_ACCESS_MANAGEMENT_URL: ${{ secrets.TCM_ACCESS_MANAGEMENT_URL }}
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Download TCMRemote module artifact
+      uses: actions/download-artifact@v4
+      with:
+        name: TCMRemote-MainCI-Module
+        path: Source/TCMRemote/Tridion.TCMRemote/bin/Release/TCMRemote/
+
+    - name: Check live test secrets
+      id: secrets
+      shell: pwsh
+      run: |
+        $available = -not [string]::IsNullOrEmpty($env:TCM_BASE_URL) -and -not [string]::IsNullOrEmpty($env:TCM_CLIENT_ID) -and -not [string]::IsNullOrEmpty($env:TCM_CLIENT_SECRET)
+        if (-not $available) { Write-Warning 'TCM_BASE_URL/TCM_CLIENT_ID/TCM_CLIENT_SECRET not configured, skipping live tests.' }
+        "available=$($available.ToString().ToLower())" >> $env:GITHUB_OUTPUT
+
+    - name: Module setup on PowerShell 7.x (Pester)
+      shell: pwsh
+      run: |
+        Set-PSRepository PSGallery -InstallationPolicy Trusted
+        Install-Module Pester -MinimumVersion 5.5.0 -Force -SkipPublisherCheck -Scope CurrentUser
+
+    - name: Pester live tests on PowerShell 7.x
+      if: steps.secrets.outputs.available == 'true'
+      shell: pwsh
+      run: |
+        Import-Module Pester -MinimumVersion 5.5.0 -Force
+        $config = New-PesterConfiguration
+        $config.Run.Path = @('Source/TCMRemote/Tridion.TCMRemote/Cmdlets/', 'Source/TCMRemote/Tridion.TCMRemote/Scripts/Public/')
+        $config.Output.Verbosity = 'Detailed'
+        $config.Run.PassThru = $true
+        $config.Run.Exit = $true
+        Invoke-Pester -Configuration $config | Export-CliXml -Path Cmdlets.Pester.Tests.xml
+
+    - name: Upload test results (PowerShell 7.x)
+      if: ${{ always() && steps.secrets.outputs.available == 'true' }}
+      uses: actions/upload-artifact@v4
+      with:
+        name: TCMRemote-MainCI-PesterOnPowerShellCore
+        path: Cmdlets.Pester.Tests.xml
+
+    - name: Module setup on Windows PowerShell 5.1 (Pester)
+      shell: powershell
+      run: |
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Force -Scope CurrentUser
+        Set-PSRepository PSGallery -InstallationPolicy Trusted
+        Install-Module Pester -MinimumVersion 5.5.0 -Force -SkipPublisherCheck -Scope CurrentUser
+
+    - name: Pester live tests on Windows PowerShell 5.1
+      if: steps.secrets.outputs.available == 'true'
+      shell: powershell
+      run: |
+        Import-Module Pester -MinimumVersion 5.5.0 -Force
+        $config = New-PesterConfiguration
+        $config.Run.Path = @('Source/TCMRemote/Tridion.TCMRemote/Cmdlets/')
+        $config.Output.Verbosity = 'Detailed'
+        $config.Run.Exit = $true
+        Invoke-Pester -Configuration $config
+
+    - name: "Publish to PowerShell Gallery if the commit on develop holds [PublishToPSGalleryAsPreview]"
+      id: publishtopsgalleryaspreview
+      env:
+        NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}
+      if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/develop' && contains(github.event.head_commit.message, '[PublishToPSGalleryAsPreview]') }}
+      shell: pwsh
+      run: |
+        $packageRootFolderPath = "Source/TCMRemote/Tridion.TCMRemote/bin/Release/TCMRemote/"
+        $manifestFilePath = Join-Path -Path $packageRootFolderPath -ChildPath "TCMRemote.psd1"
+        $moduleManifest = Test-ModuleManifest -Path $manifestFilePath
+        $fullVersion = "$($moduleManifest.Version)-$($moduleManifest.PrivateData.PSData['Prerelease'])"
+        $remoteModule = Find-Module -Name TCMRemote -Repository PSGallery -AllowPrerelease -ErrorAction SilentlyContinue
+        if ($remoteModule.Version -ne $fullVersion) {
+          echo ("Found module[TCMRemote] version[" + $remoteModule.Version + "]. Publishing version[$fullVersion]!")
+          Publish-Module -Path $packageRootFolderPath -Repository PSGallery -NuGetApiKey $env:NUGET_API_KEY -Verbose -Force
+          "fullVersion=$fullVersion" >> $env:GITHUB_OUTPUT
+          "published=true" >> $env:GITHUB_OUTPUT
+        } else {
+          echo ("Found module[TCMRemote] version[" + $remoteModule.Version + "]. Skipping publish of version[$fullVersion]!")
+          "published=false" >> $env:GITHUB_OUTPUT
+        }
+
+    - name: "Publish to PowerShell Gallery if the commit on develop holds [PublishToPSGalleryAsRelease]"
+      id: publishtopsgalleryasrelease
+      env:
+        NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}
+      if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/develop' && contains(github.event.head_commit.message, '[PublishToPSGalleryAsRelease]') }}
+      shell: pwsh
+      run: |
+        $packageRootFolderPath = "Source/TCMRemote/Tridion.TCMRemote/bin/Release/TCMRemote/"
+        $manifestFilePath = Join-Path -Path $packageRootFolderPath -ChildPath "TCMRemote.psd1"
+        (Get-Content -Raw -Path $manifestFilePath).Replace('Prerelease = ', '# Prerelease = ') | Set-Content -Path $manifestFilePath
+        $moduleManifest = Test-ModuleManifest -Path $manifestFilePath
+        $fullVersion = "$($moduleManifest.Version)"
+        $remoteModule = Find-Module -Name TCMRemote -Repository PSGallery -ErrorAction SilentlyContinue
+        if ($remoteModule.Version -ne $fullVersion) {
+          echo ("Found module[TCMRemote] version[" + $remoteModule.Version + "]. Publishing version[$fullVersion]!")
+          Publish-Module -Path $packageRootFolderPath -Repository PSGallery -NuGetApiKey $env:NUGET_API_KEY -Verbose -Force
+          "fullVersion=$fullVersion" >> $env:GITHUB_OUTPUT
+          "published=true" >> $env:GITHUB_OUTPUT
+        } else {
+          echo ("Found module[TCMRemote] version[" + $remoteModule.Version + "]. Skipping publish of version[$fullVersion]!")
+          "published=false" >> $env:GITHUB_OUTPUT
+        }
+
+    - name: "Git tag for the version published to the PowerShell Gallery"
+      if: ${{ success() && (steps.publishtopsgalleryaspreview.outputs.published == 'true' || steps.publishtopsgalleryasrelease.outputs.published == 'true') }}
+      uses: actions/github-script@v7
+      env:
+        TCM_FULL_VERSION: ${{ steps.publishtopsgalleryaspreview.outputs.fullVersion || steps.publishtopsgalleryasrelease.outputs.fullVersion }}
+      with:
+        script: |
+          const tag = `v${process.env.TCM_FULL_VERSION}`;
+          try {
+            await github.rest.git.createRef({ owner: context.repo.owner, repo: context.repo.repo, ref: `refs/tags/${tag}`, sha: context.sha });
+            core.info(`Created tag ${tag} at ${context.sha}`);
+          } catch (e) {
+            if (e.status === 422) { core.warning(`Tag ${tag} already exists, skipping`); } else { throw e; }
+          }

@@ -55,6 +55,17 @@ $tcmPublicationId_Master      = "tcm:0-2-1"   # 100 Master
 $tcmPublicationId_ExampleSite = "tcm:0-5-1"   # 400 Example Site (en-GB)
 $tcmItemId_HomeStructureGroup = "tcm:2-5-4"   # Home structure group in 100 Master
 
+# DXA example news, used by the content creation tests (create in 200, page in 400)
+$tcmPublicationId_ExampleContent = "tcm:0-4-1"     # 200 Example Content
+$tcmItemId_NewsFolder            = "tcm:4-56-2"    # News folder in 200 Example Content
+$tcmItemId_NewsArticleSchema     = "tcm:4-109-8"   # News Article schema
+$tcmItemId_NewsArticleComponent  = "tcm:4-276"     # Example News 1
+$tcmItemId_ImageComponent        = "tcm:4-275"     # planes (image)
+$tcmItemId_NewsStructureGroup    = "tcm:5-70-4"    # 010 News in 400 Example Site
+$tcmItemId_NewsPrototypePage     = "tcm:5-242-64"  # News Article Page
+$tcmItemId_NewsPageTemplate      = "tcm:5-223-128" # News Page
+$tcmItemId_ArticleTemplate       = "tcm:5-110-32"  # Article component template
+
 # ---------------------------------------------------------------------------
 # Load optional local overrides (not committed to source control)
 # ---------------------------------------------------------------------------

@@ -55,7 +55,7 @@ namespace Tridion.TCMRemote.Cmdlets.ApplicationSettings
         protected override void BeginProcessing()
         {
             _resolvedSession = TcmSession
-                ?? SessionState.PSVariable.Get(TCMRemoteSessionStateTcmSession)?.Value as TcmSession;
+                ?? GetSessionVariable()?.Value as TcmSession;
 
             if (_resolvedSession == null)
                 ThrowTerminatingError(new ErrorRecord(

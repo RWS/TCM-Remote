@@ -1,4 +1,4 @@
-﻿// Copyright (c) 2024-2026 RWS Holdings plc and its subsidiaries.
+// Copyright (c) 2024-2026 RWS Holdings plc and its subsidiaries.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -24,5 +24,8 @@ namespace Tridion.TCMRemote.Interfaces
     {
         /// <summary>Returns a valid bearer access token, acquiring or refreshing it as needed.</summary>
         Task<string> GetAccessTokenAsync(CancellationToken cancellationToken = default);
+
+        /// <summary>Forgets cached tokens so the next request authenticates again.</summary>
+        void ClearCachedTokens();
     }
 }

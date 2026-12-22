@@ -2,477 +2,357 @@
 
 **Business automation PowerShell module for Tridion Sites Content Manager (TCM)**
 
-TCMRemote is a binary PowerShell module built on the Tridion Sites REST API.  
-It provides a thin, automation-friendly layer over the Content Manager REST endpoints — inspired by the architecture of [ISHRemote](https://github.com/RWS/ISHRemote) but purpose-built for **Tridion Sites**.
+TCMRemote is a binary PowerShell module on top of the Tridion Sites Content Manager **CoreService REST API v3.0**, authenticated by **Tridion Access Management**. It follows the architecture of [ISHRemote](https://github.com/RWS/ISHRemote), its Tridion Docs counterpart, and includes a **Model Context Protocol (MCP) server** so AI assistants can work with your Content Manager through the same cmdlets.
 
-> **Current version:** 1.0.0  
-> **Published to:** [PowerShell Gallery](https://www.powershellgallery.com/packages/TCMRemote/)
+- Tridion Sites 10.x, API generated from the Tridion Sites 10.1.4 OpenAPI specification
+- Windows PowerShell 5.1 and PowerShell 7.4+ on Windows, Linux and macOS
+- Interactive browser login (OIDC + PKCE) or unattended Client Credentials
+- 85 cmdlets: content creation (components and pages from JSON), items, BluePrinting, versioning, publishing, translation, workflow, taxonomy, users, groups and more
+- Built-in MCP server: `Start-TcmRemoteMcpServer`
+
+> **Status:** preview. Releases are published to the [PowerShell Gallery](https://www.powershellgallery.com/packages/TCMRemote/) by the CI workflow; see [CHANGELOG.md](CHANGELOG.md).
 
 ---
 
 ## Why TCMRemote?
 
-| | Legacy WCF Module | TCMRemote |
+| | Legacy WCF module ([tridion-powershell-modules](https://github.com/pkjaer/tridion-powershell-modules)) | TCMRemote |
 |---|---|---|
-| **Protocol** | WCF / SOAP | REST API (v3.0) |
-| **Authentication** | Windows / ADFS / SAML 2.0 / OIDC via Access Management |
-| **PowerShell 5.1** | ✅ | ✅ (net48) |
-| **PowerShell 7.x** | ⚠️ limited | ✅ (net8.0) |
+| **Protocol** | WCF / SOAP CoreService | REST API v3.0 |
+| **Authentication** | Windows / basic | Tridion Access Management (OIDC / OAuth2) |
+| **Windows PowerShell 5.1** | ✅ | ✅ (net48) |
+| **PowerShell 7.x** | ⚠️ limited | ✅ (net8.0 / net10.0) |
 | **Linux / macOS** | ❌ | ✅ |
-| **Unattended CI/CD** | ⚠️ hard | ✅ Client Credentials flow |
+| **Unattended CI/CD** | ⚠️ hard | ✅ Client Credentials |
+| **AI assistants (MCP)** | ❌ | ✅ |
 
 ---
 
 ## Installation
 
 ```powershell
-# PowerShell 7.x (.NET 8+ / CoreCLR)
-Install-PSResource -Name TCMRemote -Repository PSGallery -Scope CurrentUser
+# PowerShell 7.4+
+Install-PSResource -Name TCMRemote -Repository PSGallery -Scope CurrentUser -Prerelease
 
-# Windows PowerShell 5.1 (.NET Framework 4.8)
+# Windows PowerShell 5.1
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-Install-Module TCMRemote -Repository PSGallery -Scope CurrentUser -Force
+Install-Module TCMRemote -Repository PSGallery -Scope CurrentUser -AllowPrerelease -Force
 ```
 
-Verify installation:
+Drop `-Prerelease` / `-AllowPrerelease` once a stable version is released.
 
 ```powershell
 Import-Module TCMRemote
-Get-Command -Module TCMRemote
+Get-Command -Module TCMRemote, Tridion.TCMRemote
 ```
+
+### Which binary is loaded
+
+`TCMRemote.psm1` picks the binary that matches your PowerShell:
+
+| PowerShell | Runtime | Module folder |
+|---|---|---|
+| Windows PowerShell 5.1 | .NET Framework 4.8 | `net48/` |
+| PowerShell 7.4 – 7.5 | .NET 8 | `net8.0/` |
+| PowerShell 7.6+ | .NET 10 | `net10.0/` |
+
+PowerShell 7.0 – 7.3 loads `net8.0` with a warning; these versions are out of support.
+
+### Linux and macOS
+
+Install [PowerShell 7.4+](https://learn.microsoft.com/powershell/scripting/install/installing-powershell) and use the same `Install-PSResource` command; the module and its MCP server run unchanged. CI tests every build on Ubuntu and macOS.
+
+- **Browser login** opens your default browser (`xdg-open` on Linux, `open` on macOS).
+- **Headless machines** (servers, containers, SSH sessions without a desktop) have no browser, so use Client Credentials (`-ClientId` / `-ClientSecret`).
 
 ---
 
-## Quick Start
+## Quick start
 
 ### Interactive login (browser)
 
 ```powershell
-Import-Module TCMRemote
-
-$tcmSession = New-TcmSession -BaseUrl "https://tridion.example.com"
-# → Opens your default browser for single sign-on
+New-TcmSession -BaseUrl "https://tridion.example.com"
+# → opens your default browser for single sign-on
 
 Get-TcmCurrentUser
-Get-TcmPublications
+Get-TcmPublications -Title "*Example*"
 ```
 
 ### Unattended / CI-CD (Client Credentials)
 
 ```powershell
-Import-Module TCMRemote
+New-TcmSession -BaseUrl "https://tridion.example.com" `
+               -ClientId "my-automation-client" `
+               -ClientSecret $env:TCM_CLIENT_SECRET
 
-$tcmSession = New-TcmSession `
-    -BaseUrl      "https://tridion.example.com" `
-    -ClientId     "c826e7e1-c35c-43fe-9756-e1b61f44bb40" `
-    -ClientSecret "ziKiGbx6N0G3m69/vWMZUTs2paVO1Mzqt6Y6TX7mnpPJyFVODsI1Vw=="
-
-Get-TcmPublications | Select-Object Title, Id | Format-Table
+Get-TcmPublications | Select-Object Title, Id
 ```
+
+Never put a client secret in a script or in source control; read it from an environment variable or a secret store.
+
+### Some examples
+
+```powershell
+# Create a folder from the server's default model
+New-TcmItem -ItemType Folder -Title "Campaigns" -ContainerId "tcm:5-2-2"
+
+# Upload an image as a multimedia component
+Get-ChildItem .\images\*.png | New-TcmMultimediaComponent -FolderId "tcm:5-12-2" -SchemaId "tcm:5-8-8"
+
+# Publish a page to two targets with high priority
+Publish-TcmItem -ItemId "tcm:5-100-64" -PublishTargetId "staging", "live" -Priority High
+
+# Send all components of a folder to translation in one job
+Get-TcmItemsInContainer -ContainerId "tcm:5-12-2" | New-TcmTranslationJob -JobType PushJob -Title "Spring campaign" -AutoSend
+
+# Finish my workflow activities
+Get-TcmActivityInstance | Complete-TcmActivity -Message "Approved"
+
+# Search with paging
+Find-TcmItem -Query "campaign" -PageIndex 0 -PageSize 50
+
+# Create a news article with metadata, then its page from a prototype page in the child publication
+Get-TcmSchemaField -ItemId "tcm:4-109-8"     # field names, types and a template to fill in
+$news = New-TcmComponent -FolderId "tcm:4-56-2" -SchemaId "tcm:4-109-8" -Title "We launched" `
+    -Content @{ headline = "We launched"; articleBody = @(@{ subheading = "Intro"; content = "<p>Big <b>news</b>.</p>" }) } `
+    -Metadata @{ standardMeta = @{ introText = "Launch announcement" } }
+New-TcmPage -StructureGroupId "tcm:5-70-4" -Title "We launched" -PrototypePageId "tcm:5-242-64" -ComponentId $news.Id -ReplaceExisting
+
+# Find components by field value
+Find-TcmItem -SchemaId "tcm:4-109-8" -FieldName headline -FieldValue "launch*" -ContainerId "tcm:0-4-1"
+```
+
+Every cmdlet has help with examples: `Get-Help New-TcmTranslationJob -Examples`.
 
 ---
 
-## Cmdlet Reference
+## Cmdlet reference
 
-### Session Management
+| Area | Cmdlets |
+|---|---|
+| **Session** | `New-TcmSession`, `Get-TcmSession`, `Test-TcmSession`, `Remove-TcmSession`, `Get-TcmApiClient` |
+| **System** | `Get-TcmSystemInfo` (`-Health`, `-Capabilities`) |
+| **Content** | `Get-TcmSchemaField`, `New-TcmComponent`, `Get-TcmItemField`, `Set-TcmItemField`, `New-TcmPage`, `Get-TcmPageContent`, `Set-TcmPageContent` |
+| **Items** | `Get-TcmItem`, `New-TcmItem`, `Set-TcmItem`, `Remove-TcmItem`, `Test-TcmItem`, `Copy-TcmItem`, `Move-TcmItem`, `Find-TcmItem`, `Get-TcmDefaultModel`, `Get-TcmItemsInContainer` |
+| **Relationships** | `Get-TcmItemUses`, `Get-TcmItemUsedBy`, `Get-TcmDependencyGraph` |
+| **Versioning** | `Invoke-TcmCheckOut`, `Invoke-TcmCheckIn`, `Undo-TcmCheckOut`, `Get-TcmItemHistory`, `Restore-TcmItemVersion`, `Get-TcmLockedItem` |
+| **BluePrint** | `Get-TcmBluePrintHierarchy`, `Invoke-TcmLocalize`, `Invoke-TcmUnlocalize`, `Invoke-TcmPromote`, `Invoke-TcmDemote` |
+| **Multimedia** | `New-TcmMultimediaComponent`, `Get-TcmItemBinary` |
+| **Publications** | `Get-TcmPublications`, `Get-TcmPublication`, `New-TcmPublication`, `Get-TcmPublicationTarget` |
+| **Publishing** | `Publish-TcmItem`, `Unpublish-TcmItem`, `Get-TcmPublishTransaction`, `Remove-TcmPublishTransaction`, `Get-TcmPublishInfo`, `Test-TcmItemPublished`, `Get-TcmPublishUrl` |
+| **Translation** | `New-TcmTranslationJob`, `Get-TcmTranslationJob`, `Get-TcmTranslationJobItem`, `Send-TcmTranslationJob`, `Restart-TcmTranslationJob`, `Copy-TcmTranslationJob`, `Remove-TcmTranslationJob`, `Get-TcmTranslationInfo` |
+| **Workflow** | `Get-TcmActivityInstance`, `Start-TcmActivity`, `Complete-TcmActivity`, `Restart-TcmActivity`, `Set-TcmActivityAssignee`, `Start-TcmWorkflow`, `Stop-TcmProcess`, `Get-TcmProcessDefinition`, `Get-TcmApprovalStatus` |
+| **Taxonomy** | `Get-TcmCategory`, `Get-TcmKeyword`, `Get-TcmClassifiedItem`, `Set-TcmItemClassification` |
+| **Users & groups** | `Get-TcmCurrentUser`, `Get-TcmUser`, `New-TcmUser`, `Set-TcmUser`, `Enable-TcmUser`, `Disable-TcmUser`, `Get-TcmGroup`, `New-TcmGroup` |
+| **Application data** | `Get-TcmApplicationData`, `Set-TcmApplicationData`, `Remove-TcmApplicationData`, `Get-TcmApplicationSettings`, `Set-TcmApplicationSettings`, `Remove-TcmApplicationSettings` |
+| **MCP** | `Start-TcmRemoteMcpServer` (see below) |
 
-| Cmdlet | Description |
-|--------|-------------|
-| `New-TcmSession` | Creates an authenticated session (browser or client-credentials). |
-| `Get-TcmSession` | Returns the active session from the current PowerShell session state. |
-| `Remove-TcmSession` | Closes and removes the active session. |
-| `Test-TcmSession` | Pings the server to verify the session is still valid. Returns `$true`/`$false`. |
+All write cmdlets support `-WhatIf` and `-Confirm`. Every cmdlet takes an optional `-TcmSession`; when omitted, the session created by the last `New-TcmSession` is used.
 
-### Users
+### Coming from the legacy WCF module
 
-| Cmdlet | Description |
-|--------|-------------|
-| `Get-TcmCurrentUser` | Returns the profile of the currently authenticated user. |
-| `Get-TcmUser` | Returns users. Supports `-Search`, `-IncludePredefined`, `-IncludeDisabled`. |
-| `New-TcmUser` | Creates a new user account. |
-| `Set-TcmUser` | Updates a user's description or enabled state. |
-| `Disable-TcmUser` | Disables a user account. Supports `-WhatIf` / `-Confirm`. |
-| `Enable-TcmUser` | Re-enables a disabled user account. Supports `-WhatIf` / `-Confirm`. |
+| Legacy | TCMRemote |
+|---|---|
+| `Get-TridionItem`, `Test-TridionItem`, `Remove-TridionItem`, `Save-TridionItem` | `Get-TcmItem`, `Test-TcmItem`, `Remove-TcmItem`, `Set-TcmItem` |
+| `New-TridionItem -ItemType -Name -Parent` | `New-TcmItem -ItemType -Title -ContainerId` (aliases `-Name`, `-Parent`) |
+| `Get-TridionPublication -Title -PublicationType` | `Get-TcmPublications -Title -PublicationType` |
+| `New-TridionPublication -Parent` | `New-TcmPublication -ParentPublicationId` |
+| `Get-TridionPublicationTarget -Title` | `Get-TcmPublicationTarget -Title` |
+| `Publish-TridionItem -Priority`, `Unpublish-TridionItem` | `Publish-TcmItem -Priority`, `Unpublish-TcmItem` |
+| `Get-TridionPublishTransaction`, `Remove-TridionPublishTransaction` | `Get-TcmPublishTransaction`, `Remove-TcmPublishTransaction` |
+| `Get-TridionUser`, `New-TridionUser -MemberOf`, `Disable-TridionUser`, `Enable-TridionUser` | `Get-TcmUser`, `New-TcmUser -MemberOf`, `Disable-TcmUser`, `Enable-TcmUser` |
+| `New-TridionUser -MakeAdministrator` | `New-TcmUser -MemberOf <System Administrator group id>` |
+| `Get-TridionGroup`, `New-TridionGroup -MemberOf -Scope` | `Get-TcmGroup`, `New-TcmGroup -MemberOf -Scope` |
+| `Get-TridionApplicationData`, `Set-TridionApplicationData`, `Remove-TridionApplicationData` | `Get-TcmApplicationData`, `Set-TcmApplicationData`, `Remove-TcmApplicationData` |
 
-### Groups
+Content Delivery and Alchemy cmdlets of the legacy module are out of scope.
 
-| Cmdlet | Description |
-|--------|-------------|
-| `Get-TcmGroup` | Returns groups. Supports `-Search`, `-InPublicationId`, `-IncludeEveryone`. |
-| `New-TcmGroup` | Creates a new group. Supports `-WhatIf` / `-Confirm`. |
+---
 
-### Publications
+## MCP server
 
-| Cmdlet | Description |
-|--------|-------------|
-| `Get-TcmPublications` | Returns all publications. |
-| `Get-TcmPublication` | Returns a single publication by TCM URI. |
-| `New-TcmPublication` | Creates a new publication. Supports `-WhatIf` / `-Confirm`. |
+TCMRemote includes a client-side [Model Context Protocol](https://modelcontextprotocol.io) server over stdio. Your MCP client (VS Code, Claude Code, Claude Desktop, …) starts a hidden `pwsh` process; every TCMRemote cmdlet becomes an MCP tool, and the model calls `New-TcmSession` once before the other tools. Requires PowerShell 7.4+.
 
-### Publication Targets
+**VS Code** (`.vscode/mcp.json`) or any client that uses the same format:
 
-| Cmdlet | Description |
-|--------|-------------|
-| `Get-TcmPublicationTarget` | Returns all publication targets (target types). |
+```json
+{
+  "servers": {
+    "TcmRemoteMcpServer": {
+      "type": "stdio",
+      "command": "pwsh",
+      "args": ["-NoProfile", "-Command", "& { Import-Module TCMRemote; Start-TcmRemoteMcpServer }"]
+    }
+  }
+}
+```
 
-### Content Items
+**Claude Desktop** (`%APPDATA%\Claude\claude_desktop_config.json` on Windows, `~/Library/Application Support/Claude/claude_desktop_config.json` on macOS):
 
-| Cmdlet | Description |
-|--------|-------------|
-| `Get-TcmItem` | Returns an item by TCM URI (component, page, schema, …). |
-| `New-TcmItem` | Creates a new item from an IdentifiableObject. Supports `-WhatIf` / `-Confirm`. |
-| `Set-TcmItem` | Updates an existing item. Supports `-WhatIf` / `-Confirm`. |
-| `Remove-TcmItem` | Deletes an item. Supports `-WhatIf` / `-Confirm`. |
-| `Test-TcmItem` | Returns `$true` if the item exists, `$false` otherwise. |
-| `Move-TcmItem` | Moves an item to a different container. Supports `-WhatIf` / `-Confirm`. |
-| `Copy-TcmItem` | Copies an item to a container. Supports `-WhatIf` / `-Confirm`. |
-| `Find-TcmItem` | Full-text search across all repository items. Supports `-ResultLimit`. |
+```json
+{
+  "mcpServers": {
+    "tcmremote": {
+      "command": "pwsh",
+      "args": ["-NoProfile", "-Command", "Import-Module TCMRemote; Start-TcmRemoteMcpServer"]
+    }
+  }
+}
+```
 
-### Versioning
+**Claude Code**:
 
-| Cmdlet | Description |
-|--------|-------------|
-| `Get-TcmItemHistory` | Returns the version history of a versioned item. |
-| `Invoke-TcmCheckOut` | Checks out a versioned item. Supports `-PermanentLock`. |
-| `Invoke-TcmCheckIn` | Checks in a checked-out item. Supports `-RemovePermanentLock`. |
-| `Undo-TcmCheckOut` | Releases the checkout lock without saving a new version. |
+```shell
+claude mcp add tcmremote -- pwsh -NoProfile -Command "Import-Module TCMRemote; Start-TcmRemoteMcpServer"
+```
 
-### Relationships
+On Windows, nested quotes in these commands are easy to get wrong. A small launcher script avoids that: put the `Import-Module` and `Start-TcmRemoteMcpServer` lines in, for example, `Start-TcmRemoteMcp.ps1`, and register `pwsh -NoProfile -File C:\path\Start-TcmRemoteMcp.ps1`. The script can also create the session up front with `New-TcmSession` and Client Credentials read from a secret store, so the model never sees them.
 
-| Cmdlet | Description |
-|--------|-------------|
-| `Get-TcmItemUses` | Returns the items that the specified item uses (outgoing links). |
-| `Get-TcmItemUsedBy` | Returns the items that use the specified item (incoming links). |
-| `Get-TcmItemsInContainer` | Returns the items in a Folder or StructureGroup. Supports `-Recursive`. |
+Then ask, for example:
+- *"Connect to https://tridion.example.com and list the publications that are not yet localized from 100 Master."*
+- *"Create a news article about our product launch in the News folder of 200 Example Content, with an intro text in the metadata, and a page for it in the News structure group of 400 Example Site, based on the existing news article page."*
 
-### Publishing
+For content creation the model follows the steps in the server instructions:
+1. It reads the schema with `Get-TcmSchemaField`, which returns field names, types and a template to fill in.
+2. It creates the component with `New-TcmComponent -Content <JSON> -Metadata <JSON>`.
+3. It creates the page with `New-TcmPage -PrototypePageId ... -ReplaceExisting`, which copies an existing page and puts the new component in place of its example component.
 
-| Cmdlet | Description |
-|--------|-------------|
-| `Publish-TcmItem` | Publishes an item to a publish target. |
-| `Unpublish-TcmItem` | Removes a published item from a publish target. |
-| `Get-TcmPublishTransaction` | Returns publish transactions. Supports multiple filters. |
-| `Remove-TcmPublishTransaction` | Removes a publish transaction. Supports pipeline input. |
+What the model gets back:
+- Every tool describes its parameters.
+- A single result, such as an item, a schema description or page content, comes back as JSON with all properties. Several results come back as a table.
+- Warnings, for example about field names the schema doesn't know, are included in the result.
 
-### Workflow
+Options:
 
-| Cmdlet | Description |
-|--------|-------------|
-| `Get-TcmActivityInstance` | Returns workflow activity instances. Supports `-ForAllUsers`, `-ActivityState`. |
+- `-CmdletsToRegister` limits the tools, for example to read-only cmdlets.
+- `-CmdletsToRegisterFullLoad` adds the full syntax and examples to the descriptions of more tools. The default covers `Get-Help`, `New-TcmSession` and the content tools `Get-TcmSchemaField`, `New-TcmComponent`, `Set-TcmItemField`, `New-TcmPage` and `Find-TcmItem`. Every other tool still gets its parameter schema. More full-load tools use more tokens but help smaller models.
+- `-LogFilePath` writes a JSON-lines log. Nothing is ever logged to the console, because stdout carries the protocol.
 
-### Application Settings
+**Troubleshooting:**
+- *TcmSession is null*: `New-TcmSession` did not succeed, so there is no session yet. Ask the model to connect again. If it keeps failing, check that the Content Manager URL opens in your browser; a VPN that is not connected looks like a timeout.
+- *The server does not start or times out*: run the same `pwsh` command in a terminal to see errors. Pass `-LogFilePath "$env:TEMP\TcmRemoteMcpServer.log"` to log every request.
+- *Old tools after an update*: restart the MCP client. It keeps the server process, and therefore the loaded module, running. While it runs, the module DLLs are locked, so a local `dotnet build` cannot replace them.
 
-| Cmdlet | Description |
-|--------|-------------|
-| `Get-TcmApplicationSettings` | Returns the settings for a named application. |
-| `Set-TcmApplicationSettings` | Saves settings for a named application. |
-| `Remove-TcmApplicationSettings` | Removes all settings for a named application. |
+**Safety:**
+- The MCP server runs with **your** permissions.
+- Destructive tools are marked with `destructiveHint`, and the server instructions tell the model to ask for confirmation first.
+- Prompts are disabled, because stdin carries the protocol. So review what your client approves, and use an account with the least privileges your task needs.
 
 ---
 
 ## Authentication
 
-TCMRemote authenticates via **Tridion Access Management** (an OpenID Connect / OAuth2 server bundled with Tridion Sites 10+).
+TCMRemote authenticates through **Tridion Access Management**, the OIDC / OAuth2 server of Tridion Sites 10+. The implementation follows the Access Management R&D desktop client.
 
 ### Browser flow (default)
 
-1. TCMRemote calls `/api/v1.0/system/capabilities` to discover the Access Management URL.  
-2. An OIDC Authorization Code + PKCE request is built and the system browser is opened.  
-3. A lightweight HTTP listener on `http://127.0.0.1:<random-port>/` captures the callback.  
-4. The access token (and refresh token) are cached for the lifetime of the PowerShell session.
+1. TCMRemote discovers the Access Management URL from `/api/v1.0/system/capabilities`, unless you pass `-AccessManagementUrl`.
+2. An Authorization Code + PKCE request opens your system browser.
+3. A loopback listener on `http://127.0.0.1:<random-port>` receives the callback, then the browser shows the Access Management *logged in* page.
+4. Access and refresh tokens are cached in memory per client and Access Management URL; `Remove-TcmSession` clears them.
 
-**Requirement:** the OIDC client `Tridion_Sites_Desktop_Client` must have `http://127.0.0.1` (or a wildcard) as an allowed redirect URI in Access Management.
-
-```powershell
-New-TcmSession -BaseUrl "https://tridion.example.com"
-# Optionally override the OIDC client ID:
-New-TcmSession -BaseUrl "https://tridion.example.com" -BrowserClientId "MyCustomClient"
-```
+The OIDC client (default `Tridion_Sites_Desktop_Client`, override with `-BrowserClientId`) must allow `http://127.0.0.1` loopback redirect URIs.
 
 ### Client Credentials flow
 
-Suitable for CI/CD pipelines and scheduled tasks. No browser interaction.
+For CI/CD pipelines and scheduled tasks. The client must be registered in Access Management with the `client_credentials` grant.
 
-```powershell
-New-TcmSession `
-    -BaseUrl      "https://tridion.example.com" `
-    -ClientId     "<client-id>" `
-    -ClientSecret "<client-secret>"
-```
+### Self-signed certificates
 
-The `ClientId` / `ClientSecret` pair must be provisioned in Tridion Access Management with the `client_credentials` grant type enabled.
-
----
-
-## WhatIf / Confirm support
-
-Write operations support PowerShell's standard `-WhatIf` and `-Confirm` parameters:
-
-```powershell
-Remove-TcmItem  -ItemId "tcm:1-2-16" -WhatIf
-Publish-TcmItem -ItemId "tcm:1-10-64" -PublishTargetId "tcm:0-1-65537" -WhatIf
-```
-
----
-
-## Verbose & Debug output
-
-```powershell
-New-TcmSession   -BaseUrl "https://tridion.example.com" -Verbose
-Get-TcmPublications -Verbose
-```
-
-All cmdlets emit timing information at the `-Debug` level.
-
----
-
-## Module structure
-
-The module ships two binary sub-folders selected at import time by `TCMRemote.psm1`:
-
-| Folder | Runtime | PowerShell |
-|--------|---------|-----------|
-| `net48/` | .NET Framework 4.8 | Windows PowerShell 5.1 |
-| `net8.0/` | .NET 8+ | PowerShell 7.x (7.0 – 7.6+) |
-
----
-
-## Source layout
-
-```
-Source/TCMRemote/
-├── Directory.Build.props                    # Centralised versioning & module metadata
-├── TCMRemote.sln
-├── Tridion.TCMRemote/                       # Main binary module (C#)
-│   ├── Cmdlets/
-│   │   ├── TridionCmdlet.cs                 # Abstract base class for all cmdlets
-│   │   ├── _TestEnvironment/
-│   │   │   └── TestPrerequisite.Tests.ps1   # Verify environment before running full suite
-│   │   ├── Session/            New-, Get-, Remove-, Test-TcmSession
-│   │   │   ├── *.cs                         # Cmdlet implementations
-│   │   │   └── *.Tests.ps1                  # Co-located Pester tests
-│   │   ├── User/               Get-TcmCurrentUser, Get-TcmUser, New-, Set-, Disable-, Enable-TcmUser
-│   │   ├── Group/              Get-TcmGroup, New-TcmGroup
-│   │   ├── Publication/        Get-TcmPublication(s), New-TcmPublication
-│   │   ├── PublicationTarget/  Get-TcmPublicationTarget
-│   │   ├── Item/               Get-, New-, Set-, Remove-, Test-, Move-, Copy-, Find-TcmItem
-│   │   │                       Get-TcmItemHistory, Invoke-TcmCheckIn/Out, Undo-TcmCheckOut
-│   │   │                       Get-TcmItemUses, Get-TcmItemUsedBy, Get-TcmItemsInContainer
-│   │   ├── Publishing/         Publish-, Unpublish-TcmItem, Get-, Remove-TcmPublishTransaction
-│   │   ├── Workflow/           Get-TcmActivityInstance
-│   │   └── ApplicationSettings/ Get-, Set-, Remove-TcmApplicationSettings
-│   ├── Connection/                          # OAuth2 / OIDC connection layer
-│   │   ├── TcmAccessManagementClient.cs     # Token acquisition (mirrors AM Desktop Client)
-│   │   ├── TcmLocalHttpEndpoint.cs          # Embedded HTTP server for OIDC redirect
-│   │   ├── ITcmUserAuthListener.cs          # UI feedback interface
-│   │   └── Exceptions/   TcmClientException, TcmTokenException, TcmTokenErrorCode
-│   ├── Authentication/
-│   │   ├── TcmCapabilitiesHelper.cs         # Discovers Access Management URL
-│   │   ├── BrowserAuthService.cs            # OIDC Auth Code + PKCE
-│   │   └── ClientCredentialsAuthService.cs  # OAuth2 Client Credentials
-│   ├── Clients/
-│   │   ├── ITridionCoreServiceClient.cs     # REST client interface
-│   │   └── TridionCoreServiceClient.cs      # HttpClient-based REST implementation
-│   ├── Objects/Public/
-│   │   └── TcmSession.cs                    # Session object returned by New-TcmSession
-│   ├── Interfaces/
-│   │   ├── IAuthenticationService.cs        # Core auth contract
-│   │   └── ITcmAuthenticationService.cs     # Extended auth contract
-│   ├── HelperClasses/
-│   │   ├── AppDomainModuleAssemblyInitializer.cs  # NET48 assembly redirect fix
-│   │   └── CertificateValidationHelper.cs         # Dev/test TLS bypass
-│   ├── Scripts/
-│   │   ├── Public/   Expand-TCMParameter.ps1, Write-TcmRemoteLog.ps1
-│   │   └── Private/  Get-TcmAuxSessionState.ps1, Register-TcmAuxParameterCompleter.ps1
-│   ├── TCMRemote.psm1                # Module loader (routes to net48 or net8.0 binary)
-│   ├── TCMRemote.Format.ps1xml       # Output format views for all public types
-│   ├── TCMRemote.PesterSetup.ps1     # Shared test setup — dot-sourced by every test file
-│   └── TCMRemote.PesterSetup.Debug.ps1  # Local overrides (not committed — gitignored)
-└── Tridion.TCMRemote.OpenApiTCM30/  # Auto-generated OpenAPI v3.0 typed client
-```
+`-IgnoreSslErrors` skips TLS certificate validation for that session only. Use it for development servers only.
 
 ---
 
 ## Building from source
 
 **Prerequisites:**
-
-- .NET SDK 8 or later (for `net8.0` target)
-- .NET Framework 4.8 Developer Pack (for `net48` target — Windows only)
-- PowerShell 7.x (`pwsh`) in `PATH`
-- Windows PowerShell 5.1 (`powershell.exe`) — used only for module manifest generation
+- .NET SDK 10 (builds `net8.0` and `net10.0`).
+- .NET Framework 4.8 Developer Pack for `net48` (Windows only).
+- PowerShell 7.4+ (`pwsh`).
+- Windows PowerShell 5.1 (`powershell.exe`), used for manifest generation.
 
 ```powershell
-# Restore + build (Debug)
-dotnet restore Source/TCMRemote/TCMRemote.sln
-dotnet build   Source/TCMRemote/TCMRemote.sln --configuration Debug
-
-# Build + package (Release)
-dotnet build   Source/TCMRemote/TCMRemote.sln --configuration Release
-
-# Load the Debug build locally
-Import-Module "Source/TCMRemote/Tridion.TCMRemote/bin/Debug/TCMRemote/TCMRemote.psd1" -Force
+dotnet build Source/TCMRemote/TCMRemote.sln                          # Debug
+dotnet build Source/TCMRemote/TCMRemote.sln --configuration Release  # Release + manifest + local package
+Import-Module ./Source/TCMRemote/Tridion.TCMRemote/bin/Debug/TCMRemote/TCMRemote.psd1 -Force
 ```
 
-### Local PSGallery test
+Pass `-p:SkipLocalPowerShellModule=true` to skip creating the local test package repository.
+
+### Updating the API client
+
+The typed client in `Tridion.TCMRemote.OpenApiTCM30` is generated by NSwag at build time from `OpenApiTCM30.json`. To move to a newer Tridion Sites version:
+1. Download `openapi.json` from `https://<your-cm>/ui/api-docs/openapi.json`.
+2. Normalize it:
 
 ```powershell
-$localRepo = "C:\temp\LocalPSRepo"
-New-Item $localRepo -ItemType Directory -Force
-Register-PSRepository -Name LocalPSRepo -SourceLocation $localRepo -InstallationPolicy Trusted
-
-Publish-Module -Path "...\bin\Release\TCMRemote" -Repository LocalPSRepo -NuGetApiKey "Any"
-Install-Module   TCMRemote -Repository LocalPSRepo -Scope CurrentUser -Force
-
-# Cleanup
-Unregister-PSRepository -Name LocalPSRepo
+pwsh Source/Tools/Update-OpenApiTCM30.ps1 -SourcePath .\openapi.json -SitesVersion 10.1.4
 ```
 
 ---
 
 ## Testing
 
-Tests are written in [Pester 5](https://pester.dev/) and live **co-located** with the cmdlets they cover — each cmdlet folder contains a `<Cmdlet>.Tests.ps1` alongside the `.cs` source file.
+Tests use [Pester 5](https://pester.dev/).
 
-### Prerequisites
-
-- Pester 5.3.0 or later:
+- **Serverless** tests need no server, for example the MCP server tests:
 
   ```powershell
-  Install-Module Pester -Force -SkipPublisherCheck -Scope CurrentUser
+  Invoke-Pester -Path Source/TCMRemote/Tridion.TCMRemote/Scripts/Public -Tag Serverless -Output Detailed
   ```
 
-- A running Tridion Sites server (the tests are acceptance tests that hit a real server).
-- A Debug or Release build of the module (`dotnet build`).
+- **Live** tests sit next to each cmdlet (`Cmdlets/**/*.Tests.ps1`) and need a Tridion Sites server. Each file dot-sources `TCMRemote.PesterSetup.ps1`, which creates one session from these environment variables:
 
-### Running tests
+  | Environment variable | Purpose |
+  |---|---|
+  | `TCM_BASE_URL` | Root URL of the Content Manager |
+  | `TCM_CLIENT_ID` / `TCM_CLIENT_SECRET` | Client Credentials; when empty, the browser login is used |
+  | `TCM_ACCESS_MANAGEMENT_URL` | Optional, skips discovery |
 
-**Validate the test environment first** (Pester version, module load, server reachability, session):
+  Put server-specific overrides in `TCMRemote.PesterSetup.Debug.ps1` (git-ignored). Start with `Cmdlets/_TestEnvironment/TestPrerequisite.Tests.ps1`.
 
-```powershell
-cd Source/TCMRemote/Tridion.TCMRemote
-Invoke-Pester -Path "Cmdlets/_TestEnvironment/TestPrerequisite.Tests.ps1" -Output Detailed
-```
-
-**Run the full suite:**
-
-```powershell
-Invoke-Pester -Path "Cmdlets" -Output Detailed
-```
-
-**Run a single test file:**
-
-```powershell
-Invoke-Pester -Path "Cmdlets/Session/NewTcmSession.Tests.ps1" -Output Detailed
-```
-
-### Authentication in tests
-
-Each test file dot-sources `TCMRemote.PesterSetup.ps1` from the module root in its `BeforeAll` block. The setup script:
-
-1. Imports the Debug build (or Release when `$env:GITHUB_ACTIONS -eq "true"`).
-2. Reads connection settings from environment variables, falling back to demo-server defaults.
-3. Creates a single `$global:tcmSession` shared across all tests in that file.
-
-| Environment variable | Purpose | Default |
-|---|---|---|
-| `TCM_BASE_URL` | Root URL of the Content Manager server | `http://sites.tridiondemo.com` |
-| `TCM_CLIENT_ID` | OAuth2 Client ID (Client Credentials flow) | _(empty — browser login used)_ |
-| `TCM_CLIENT_SECRET` | OAuth2 Client Secret | _(empty — browser login used)_ |
-| `TCM_ACCESS_MANAGEMENT_URL` | Override Access Management URL (optional) | _(auto-discovered)_ |
-
-When `TCM_CLIENT_ID` and `TCM_CLIENT_SECRET` are set the setup uses the **Client Credentials** flow (no browser, suitable for CI). Otherwise it opens an interactive browser login once per test file.
-
-**Local server overrides** — create `TCMRemote.PesterSetup.Debug.ps1` in the module root (gitignored) to override any setup variable for your own environment:
-
-```powershell
-# TCMRemote.PesterSetup.Debug.ps1  (not committed)
-$tcmBaseUrl              = "https://my-dev-server.example.com"
-$tcmPublicationId_Master = "tcm:0-3-1"   # different pub IDs on your server
-$tcmItemId_HomeStructureGroup = "tcm:3-7-4"
-```
-
-### Test structure
-
-Every test file follows this standard pattern:
-
-```powershell
-BeforeAll {
-    $cmdletName = "Verb-TcmNoun"
-    Write-Host ("`r`nLoading TCMRemote.PesterSetup.ps1 on PSVersion[" + $PSVersionTable.PSVersion + "]...")
-    . (Join-Path (Split-Path -Parent $PSCommandPath) "\..\..\TCMRemote.PesterSetup.ps1")
-    Write-Host ("Running " + $cmdletName + " Test Data and Variables initialization")
-}
-
-Describe "Verb-TcmNoun" -Tags "Read" {
-    Context "Verb-TcmNoun Parameter validation" {
-        It "Parameter <X> invalid throws" {
-            { Verb-TcmNoun -Param "INVALID" -ErrorAction Stop } | Should -Throw
-        }
-    }
-    Context "Verb-TcmNoun returns <Type>" {
-        BeforeAll { $result = Verb-TcmNoun -Param $validParam }
-        It "Returns an object"         { $result | Should -Not -BeNullOrEmpty }
-        It "Id matches requested Id"   { $result.Id | Should -Be $validParam }
-    }
-}
-
-AfterAll { Write-Host ("Running " + $cmdletName + " Test Data and Variables cleanup") }
-```
-
-Key conventions:
-
-- **Non-terminating errors** — cmdlets use `WriteError` rather than `ThrowTerminatingError`. Add `-ErrorAction Stop` inside a `{ }` block when testing error cases with `Should -Throw`.
-- **Pipeline collection** — when filtering a stream from a cmdlet, always collect to an array first (`$all = @(Get-TcmItemsInContainer ...)`) before applying `Where-Object` / `Select-Object -First 1`. This avoids PS 5.1 pipeline-stop errors.
-- **Lazy authentication** — `New-TcmSession` defers token acquisition to the first API call. A session created with invalid credentials returns a valid `TcmSession` object; the error only surfaces when you call `Test-TcmSession` or another cmdlet against the server.
-- **Tags** — use `"Read"` for read-only tests, `"Write"` for mutating tests. This allows running a safe read-only subset in production-like environments.
+- Most live tests only read. `Cmdlets/Content/TcmContent.Tests.ps1` writes: it creates a news component and two pages on the DXA example site, checks them, and removes them again. Its test data (`$tcmItemId_NewsFolder`, `$tcmItemId_NewsArticleSchema`, `$tcmItemId_NewsPrototypePage`, …) is defined in `TCMRemote.PesterSetup.ps1`; override it for a site that is not the DXA example site. To skip writing, exclude its tag: `Invoke-Pester -Path Source/TCMRemote/Tridion.TCMRemote/Cmdlets -ExcludeTag Create`.
 
 ---
 
-## Publishing to PSGallery
+## Publishing to the PowerShell Gallery
 
-The GitHub Actions workflow publishes automatically based on a tag in the commit message:
+`.github/workflows/continuous-integration.yml` runs three jobs:
+- **build**, on every push: builds, lints and runs the serverless tests on Windows.
+- **cross-platform**, on every push: imports the module and runs the serverless tests on Linux and macOS.
+- **live**, on pushes to `develop` when the `TCM_*` secrets exist: runs the live tests, including the content tests that create and remove items, then publishes based on the commit message:
 
-| Commit message tag | Action |
+| Commit message contains | Result |
 |---|---|
-| `[PublishToPSGalleryAsPreview]` | Publishes with `-Prerelease` suffix |
-| `[PublishToPSGalleryAsRelease]` | Publishes as a stable release |
+| `[PublishToPSGalleryAsPreview]` | Publishes `1.0.0-previewNNN`, where NNN is the CI run number |
+| `[PublishToPSGalleryAsRelease]` | Publishes `1.0.0` |
 
-Manual publish:
-
-```powershell
-Publish-Module -Path "...\bin\Release\TCMRemote" -NuGetApiKey $env:NUGET_API_KEY -Repository PSGallery
-```
+A successful publish creates the git tag `v<version>`. Repository secret `NUGET_API_KEY` must hold a PowerShell Gallery API key scoped to `TCMRemote`. The version is set in `Source/TCMRemote/Directory.Build.props`.
 
 ---
 
 ## Contributing
 
-Pull requests are welcome. Please follow these guidelines:
-
-- Follow [Microsoft's Strongly Encouraged Development Guidelines](https://learn.microsoft.com/en-us/powershell/scripting/developer/cmdlet/strongly-encouraged-development-guidelines).
-- Add XML doc comments (`///`) on all public members — these drive `Get-Help` and the MAML help file.
-- Add `-WhatIf` / `-Confirm` support (`SupportsShouldProcess = true`) to all write cmdlets.
-- Write Pester 5 tests (`.Tests.ps1`) **co-located** with every new cmdlet, following the standard test structure described above.
-- Keep `-TcmSession` optional on every cmdlet — fall back to the session state variable set by `New-TcmSession`.
-- All parameters: singular form (`-ItemId`, not `-ItemIds`).
-- Use `WriteError` (non-terminating) for recoverable errors; use `ThrowTerminatingError` only for unrecoverable ones. Document the choice in the corresponding test with `-ErrorAction Stop` or a `WriteWarning` + return value pattern.
-- When filtering large result sets in tests, collect the stream to an array before filtering — avoid piping directly into `Select-Object -First 1` from a C# cmdlet (PS 5.1 pipeline-stop issue).
+Pull requests are welcome:
+- Follow the [Strongly Encouraged Development Guidelines](https://learn.microsoft.com/powershell/scripting/developer/cmdlet/strongly-encouraged-development-guidelines).
+- Write XML doc comments with examples on every cmdlet. They produce `Get-Help` and the MCP tool descriptions.
+- Support `-WhatIf` / `-Confirm` on write cmdlets.
+- Derive new REST cmdlets from `TcmApiCmdlet`.
+- Name parameters in the singular (`-ItemId`, not `-ItemIds`).
+- Add Pester tests next to the cmdlet.
 
 ---
 
 ## License
 
-Apache 2.0 — see [LICENSE.TXT](LICENSE.TXT).
+Apache 2.0, see [LICENSE](LICENSE).
 
 Copyright © 2024–2026 RWS Holdings plc including its subsidiaries and affiliated companies.
-
----
 
 ## Related projects
 
 | Project | Description |
-|---------|-------------|
-| [TCMRemote](https://github.com/RWS/TCM-Remote) | PowerShell automation for Tridion Docs Content Manager |
-| [tridion-powershell-modules](https://github.com/Tridion/tridion-powershell-modules) | Legacy WCF-based Tridion Sites PowerShell module |
-| Tridion Access Management | OIDC / OAuth2 identity provider bundled with Tridion Sites 10+ |
+|---|---|
+| [ISHRemote](https://github.com/RWS/ISHRemote) | PowerShell automation and MCP server for Tridion Docs Content Manager |
+| [tridion-powershell-modules](https://github.com/pkjaer/tridion-powershell-modules) | Legacy WCF CoreService-based Tridion Sites PowerShell modules |

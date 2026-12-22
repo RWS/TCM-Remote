@@ -85,7 +85,7 @@ namespace Tridion.TCMRemote.Cmdlets.User
         private TcmSession? ResolveSession(TcmSession? explicit_)
         {
             if (explicit_ != null) return explicit_;
-            var variable = SessionState.PSVariable.Get(TCMRemoteSessionStateTcmSession);
+            var variable = GetSessionVariable();
             var session  = variable?.Value as TcmSession;
             if (session == null)
                 WriteError(new ErrorRecord(

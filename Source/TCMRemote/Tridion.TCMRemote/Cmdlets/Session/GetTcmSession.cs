@@ -31,7 +31,7 @@ namespace Tridion.TCMRemote.Cmdlets.Session
     {
         protected override void ProcessRecord()
         {
-            var variable = SessionState.PSVariable.Get(TCMRemoteSessionStateTcmSession);
+            var variable = GetSessionVariable();
             var session  = variable?.Value as TcmSession;
 
             if (session == null)

@@ -1,4 +1,4 @@
-﻿// Copyright (c) 2024-2026 RWS Holdings plc and its subsidiaries.
+// Copyright (c) 2024-2026 RWS Holdings plc and its subsidiaries.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -36,7 +36,7 @@ namespace Tridion.TCMRemote.Cmdlets.Session
     /// <para>Opens the system browser for interactive single sign-on and stores the resulting session.</para>
     /// </example>
     /// <example>
-    /// <code>$tcmSession = New-TcmSession -BaseUrl "https://tridion.example.com" -ClientId "c826e7e1-..." -ClientSecret "ziKi..."</code>
+    /// <code>$tcmSession = New-TcmSession -BaseUrl "https://tridion.example.com" -ClientId "my-automation-client" -ClientSecret $env:TCM_CLIENT_SECRET</code>
     /// <para>Authenticates using OAuth2 Client Credentials — suitable for CI/CD pipelines.</para>
     /// </example>
     [Cmdlet(VerbsCommon.New, "TcmSession", SupportsShouldProcess = true)]
@@ -93,8 +93,9 @@ namespace Tridion.TCMRemote.Cmdlets.Session
 
             try
             {
-                if (IgnoreSslErrors.IsPresent)
-                    HelperClasses.CertificateValidationHelper.OverrideCertificateValidation();
+                bool ignoreSslErrors = IgnoreSslErrors.IsPresent;
+                if (ignoreSslErrors)
+                    WriteWarning("TLS certificate validation is disabled for this session (-IgnoreSslErrors). Use this only in development and test environments.");
 
                 string accessManagementUrl;
                 if (!string.IsNullOrWhiteSpace(AccessManagementUrl))
@@ -105,7 +106,7 @@ namespace Tridion.TCMRemote.Cmdlets.Session
                 else
                 {
                     WriteVerbose($"Resolving Access Management URL from {BaseUrl}");
-                    accessManagementUrl = TcmCapabilitiesHelper.GetAccessManagementUrl(BaseUrl);
+                    accessManagementUrl = TcmCapabilitiesHelper.GetAccessManagementUrl(BaseUrl, ignoreSslErrors);
                 }
                 WriteVerbose($"Access Management URL: {accessManagementUrl}");
 
@@ -115,21 +116,22 @@ namespace Tridion.TCMRemote.Cmdlets.Session
                 if (ParameterSetName == "ClientCredentials")
                 {
                     WriteVerbose("Using Client Credentials authentication");
-                    authService = new ClientCredentialsAuthService(ClientId, ClientSecret, accessManagementUrl);
+                    authService = new ClientCredentialsAuthService(ClientId, ClientSecret, accessManagementUrl, ignoreSslErrors);
                     authType    = "ClientCredentials";
                 }
                 else
                 {
                     WriteVerbose($"Using browser-based authentication (ClientId={BrowserClientId})");
-                    authService = new BrowserAuthService(accessManagementUrl, BrowserClientId);
+                    authService = new BrowserAuthService(accessManagementUrl, BrowserClientId, userAuthListener: null, ignoreSslErrors: ignoreSslErrors);
                     authType    = "Browser";
                 }
 
-                var tridionClient = new TridionCoreServiceClient(BaseUrl, authService);
-                var tcmSession    = new TcmSession(tridionClient, BaseUrl, authType);
+                var tridionClient = new TridionCoreServiceClient(BaseUrl, authService, ignoreSslErrors);
+                var tcmSession    = new TcmSession(tridionClient, BaseUrl, authType, accessManagementUrl);
 
                 WriteVerbose($"Session created: {tcmSession.Name}");
                 SessionState.PSVariable.Set(TCMRemoteSessionStateTcmSession, tcmSession);
+                SessionState.PSVariable.Set(TCMRemoteSessionStateGlobalTcmSession, tcmSession);
                 WriteObject(tcmSession);
             }
             catch (TcmClientException ex)
