@@ -336,6 +336,17 @@ Tests use [Pester 5](https://pester.dev/).
 | `[PublishToPSGalleryAsPreview]` | Publishes `1.0.0-previewNNN`, where NNN is the CI run number |
 | `[PublishToPSGalleryAsRelease]` | Publishes `1.0.0` |
 
+When the Content Manager is not reachable from GitHub-hosted runners, for example because its endpoints are IP-allowlisted, leave the `TCM_*` secrets unset. The live job then skips the live tests with a warning and still publishes. Run the live tests locally before you push a publish commit:
+
+```powershell
+$env:TCM_BASE_URL = 'https://<your-cm>'; $env:TCM_CLIENT_ID = '<client id>'; $env:TCM_CLIENT_SECRET = '<client secret>'
+dotnet build Source/TCMRemote/TCMRemote.sln
+Invoke-Pester -Path Source/TCMRemote/Tridion.TCMRemote/Cmdlets, Source/TCMRemote/Tridion.TCMRemote/Scripts/Public -Output Detailed  # PowerShell 7
+powershell.exe -NoProfile -Command "Import-Module Pester -MinimumVersion 5.0; Invoke-Pester -Path Source/TCMRemote/Tridion.TCMRemote/Cmdlets -Output Detailed"  # Windows PowerShell 5.1, which ships Pester 3.4
+```
+
+To run the live tests in CI against a private Content Manager, use a self-hosted runner that can reach it, or GitHub larger runners with static IP addresses. Allowlisting the IP ranges of GitHub-hosted runners is not recommended: they span much of Azure and change often.
+
 A successful publish creates the git tag `v<version>`. Repository secret `NUGET_API_KEY` must hold a PowerShell Gallery API key scoped to `TCMRemote`. The version is set in `Source/TCMRemote/Directory.Build.props`.
 
 ---
